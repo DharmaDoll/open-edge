@@ -1,0 +1,7 @@
+domains = ["example.com"]
+# Web・メールに加え、管理用ポートやデータベースでよく使われるポートも観測する
+tcp_ports = [22, 25, 80, 443, 465, 587, 3389, 3306, 5432, 6379, 8080, 8443]
+# トップページを確認するポート（HTTP: 80, 8080 / HTTPS: 443, 8443）
+web_ports = [80, 443, 8080, 8443]
+report_timezone = "Asia/Tokyo"
+llm_summary = false

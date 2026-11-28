@@ -1,0 +1,30 @@
+{
+  "observations": [
+    {
+      "root": "example.test",
+      "host": "a.example.test",
+      "kind": "synthetic",
+      "target": "setting",
+      "result": "pass",
+      "observed_at": "2026-01-04T00:00:00Z",
+      "source": "fixture",
+      "evidence": {}
+    },
+    {
+      "root": "example.test",
+      "host": "b.example.test",
+      "kind": "synthetic",
+      "target": "setting",
+      "result": "violation",
+      "observed_at": "2026-01-04T00:00:00Z",
+      "source": "fixture",
+      "evidence": {}
+    }
+  ],
+  "sources": [
+    {
+      "name": "fixture",
+      "status": "success"
+    }
+  ]
+}

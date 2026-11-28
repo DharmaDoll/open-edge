@@ -1,0 +1,9 @@
+[project]
+name = "open-edge"
+version = "0.1.0"
+description = "自社ドメインの公開ポート・Web・DNSを日次で観測し、公開状態の変化と設定違反を通知する軽量EASM。"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.uv]
+package = false

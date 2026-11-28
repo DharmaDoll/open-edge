@@ -1,0 +1,127 @@
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from open_edge.collectors import collect, command, web_observation
+from open_edge.model import Config, Observation, public_ip
+from open_edge.rules import evaluate
+
+
+class FakeRunner:
+    instances = []
+
+    def __init__(self, config, directory):
+        self.config = config
+        self.records = []
+        self.calls = []
+        self.instances.append(self)
+
+    def run(self, tool, names, args):
+        self.calls.append((tool,list(names),args))
+        self.records.append({'name':tool,'status':'success'})
+        if tool == 'subfinder':
+            return [{'host':'a.example.test','sources':['crtsh']}, {'host':'a.EXAMPLE.test.'}, {'host':'evil-example.test'}, {'host':'private.example.test'}, {'host':'old.example.test'}]
+        if tool == 'dnsx':
+            if '-cname' in args:
+                return [{'host':n,'status_code':'NOERROR','cname':['gone.vendor.test'] if n=='old.example.test' else []} for n in names]
+            if names == ['gone.vendor.test']:
+                return [{'host':names[0],'status_code':'NXDOMAIN'}]
+            kind = 'aaaa' if '-aaaa' in args else 'a'
+            return [{'host':n,'status_code':'NOERROR',kind:[] if kind=='aaaa' else ['127.0.0.1' if n=='private.example.test' else '8.8.8.8']} for n in names]
+        if tool == 'naabu':
+            return [{'ip':'8.8.8.8','port':443}, {'ip':'8.8.8.8','port':9999}]
+        if tool == 'httpx':
+            return [{'host_ip':'8.8.8.8','status_code':302,'title':'Hello','body_preview':'<script>bad()</script><p>Sign in</p>', 'location':'https://external.test/?secret=token'}]
+        raise AssertionError(tool)
+
+
+class CollectorTests(unittest.TestCase):
+    def setUp(self):
+        self.config = Config.load('fixtures/config.toml')
+        self.config.limits['rate'] = 1000000
+
+    def test_scope_ports_dns_web(self):
+        checks = []
+        def connect(ip,port,timeout):
+            checks.append((ip,port))
+            return 'refused' if port==25 else 'missing'
+        observations,sources = collect(self.config, [('example.test','historical.example.test')],FakeRunner,connect)
+        runner = FakeRunner.instances[-1]
+        hosts = {o.host for o in observations}
+        self.assertNotIn('evil-example.test',hosts)
+        self.assertIn('historical.example.test',hosts)
+        scan = next(c for c in runner.calls if c[0]=='naabu')
+        self.assertEqual(scan[1],['8.8.8.8'])
+        self.assertEqual(scan[2][scan[2].index('-p')+1], '22,25,80,443,8080')
+        self.assertNotIn(('8.8.8.8',443),checks)
+        self.assertTrue(all(port in self.config.tcp_ports for ip,port in checks))
+        self.assertTrue(all(ip=='8.8.8.8' for ip,port in checks))
+        self.assertEqual(next(o.result for o in observations if o.host=='a.example.test' and o.kind=='tcp' and o.target=='25'), 'refused')
+        self.assertEqual(next(o.result for o in observations if o.host=='old.example.test' and o.kind=='dns'), 'dangling')
+        web = next(o for o in observations if o.host=='a.example.test' and o.kind=='web' and o.result=='ok')
+        self.assertEqual(web.evidence['text'],'Sign in')
+        self.assertEqual(web.evidence['location'],'https://external.test/')
+        http = next(c for c in runner.calls if c[0]=='httpx')
+        self.assertIn('-nfs',http[2])
+        self.assertIn('-sni',http[2])
+        self.assertFalse(any('external.test' in url for c in runner.calls if c[0]=='httpx' for url in c[1]))
+        self.assertFalse(any(e.verdict=='violation' for e in evaluate(observations,{},'2026-01-01')))
+
+    def test_empty_ports(self):
+        self.config.tcp_ports = []
+        self.config.web_ports = []
+        collect(self.config,[],FakeRunner,lambda *_: self.fail('unexpected connect'))
+        self.assertFalse(any(c[0] in ('naabu','httpx') for c in FakeRunner.instances[-1].calls))
+
+    def test_tool_failure_retains_history(self):
+        class FailedRunner(FakeRunner):
+            def run(self,tool,names,args):
+                if tool in ('subfinder','naabu'):
+                    self.records.append({'name':tool,'status':'failed'})
+                    return None
+                return super().run(tool,names,args)
+        obs,sources = collect(self.config,[('example.test','historical.example.test')],FailedRunner,lambda *_: self.fail('failed scan must remain missing'))
+        self.assertIn('historical.example.test',{o.host for o in obs})
+        self.assertTrue(all(o.result=='missing' for o in obs if o.kind=='tcp'))
+        self.assertEqual(sum(s['status']=='failed' for s in sources),2)
+
+    def test_dns_unknown_does_not_add_day(self):
+        from dataclasses import asdict
+        first = Observation('example.test','old.example.test','dns','old.example.test','dangling','2026-01-01T00:00:00Z','dnsx',{'cname':'gone.vendor.test'},id=1)
+        evaluation = evaluate([first],{},'2026-01-01')[0]
+        prior = {evaluation.key:asdict(evaluation)}
+        self.assertEqual(evaluate([first],prior,'2026-01-01')[0].data['dates'],['2026-01-01'])
+        first.result='missing'
+        self.assertEqual(evaluate([first],prior,'2026-01-02')[0].verdict,'unknown')
+        first.result='clear'
+        self.assertEqual(evaluate([first],prior,'2026-01-03')[0].data['dates'],[])
+        class UncertainCnameRunner(FakeRunner):
+            def run(self, tool, names, args):
+                rows = super().run(tool, names, args)
+                if tool == 'dnsx' and '-cname' in args:
+                    for row in rows:
+                        row['status_code'] = 'SERVFAIL'
+                return rows
+        observations, sources = collect(self.config, [], UncertainCnameRunner, lambda *_: 'refused')
+        self.assertTrue(all(o.result == 'missing' for o in observations if o.kind == 'dns'))
+        self.assertTrue(any(s['status'] == 'partial' for s in sources))
+
+    def test_bounded_subprocess(self):
+        import sys
+        self.assertEqual(command([sys.executable,'-c','print("ok")'])[1].strip(),'ok')
+        with self.assertRaises(RuntimeError):
+            command([sys.executable,'-c','print("x"*10000)'],limit=100)
+        with self.assertRaises(RuntimeError):
+            command([sys.executable,'-c','import time; time.sleep(5)'],timeout=.05)
+
+    def test_ip_and_invalid_input(self):
+        for address in ['127.0.0.1','10.0.0.1','169.254.169.254','::1','::ffff:127.0.0.1','224.0.0.1']:
+            self.assertFalse(public_ip(address))
+        with self.assertRaises(ValueError):
+            Observation('example.test','badexample.test','tcp','443','open','2026-01-01T00:00:00Z','fixture').validate(self.config)
+        with self.assertRaises(ValueError):
+            Observation('example.test','example.test','tcp','12345','open','2026-01-01T00:00:00Z','fixture').validate(self.config)
+
+
+if __name__ == '__main__':
+    unittest.main()

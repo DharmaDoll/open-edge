@@ -1,0 +1,5 @@
+domains = ["example.test"]
+tcp_ports = [22, 25, 80, 443, 8080]
+web_ports = [80, 443, 8080]
+report_timezone = "Asia/Tokyo"
+llm_summary = false
