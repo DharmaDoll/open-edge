@@ -36,6 +36,45 @@ class ReplayTests(unittest.TestCase):
             self.assertEqual(missing.returncode, 2)
             self.assertNotIn('Traceback', missing.stderr)
 
+    def test_sparse_tcp_coverage_and_replay(self):
+        config = Config.load('fixtures/config.toml')
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            fixture = directory / 'tcp.json'
+            for day, outcomes, expected_status in [
+                ('2026-01-01', ['open', 'refused', 'missing'], 1),
+                ('2026-01-02', ['refused'] * 3, 0),
+            ]:
+                observations = [
+                    Observation('example.test', 'example.test', 'tcp', port, outcome,
+                                day + 'T00:00:00Z', 'fixture', {})
+                    for port, outcome in zip(['443', '25', '8080'], outcomes)
+                ]
+                calls = [{'name': 'naabu', 'status': 'success', 'inputs': ['192.0.2.1'],
+                          'args': ['-p', o.target]} for o in observations]
+                fixture.write_text(json.dumps({'observations': [asdict(o) for o in observations],
+                                               'sources': calls}))
+                status, run = execute(config, directory, day, fixture)
+                self.assertEqual(status, expected_status)
+                db = directory / 'history.sqlite3'
+                store = Store(db)
+                try:
+                    rows = store.db.execute('SELECT target FROM observations WHERE run_id=?', (run,))
+                    self.assertEqual([r[0] for r in rows], ['443'] if 'open' in outcomes else [])
+                    row, = store.db.execute('SELECT name,data FROM sources WHERE run_id=?', (run,))
+                    self.assertEqual(row['name'], 'tcp')
+                    meta = json.loads(row['data'])
+                    self.assertEqual(meta['host_port_counts'],
+                                     {k: outcomes.count(k) for k in ('open', 'refused', 'missing')})
+                    self.assertEqual(len(meta['naabu_calls']), 3)
+                    self.assertNotIn('inputs', meta['naabu_calls'][0])
+                finally:
+                    store.close()
+                replay = replay_run(db, run)
+                self.assertTrue(replay['matches_saved'])
+                self.assertEqual(len([e for e in replay['evaluations'] if e['rule'] == 'PORT-001']),
+                                 outcomes.count('open'))
+
     def test_missing_input_and_changed_version_are_explicit(self):
         with tempfile.TemporaryDirectory() as temporary:
             db = Path(temporary) / 'history.sqlite3'

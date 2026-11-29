@@ -59,6 +59,24 @@ JSON は TEXT 列に保存する。キーの意味は保存先で異なる。
 
 観測の `evidence` は種類ごとに変わる。列挙では取得元の配列、DNS では問い合わせ別の応答コードと値、TCP では IP ごとの接続結果、Web ではステータス・タイトル・本文抜粋などを持つ。欠測時は理由など取得できた項目だけを読む。判定側の `evidence` に入る整数は `observations.id` を指す。
 
+新しい実行の TCP 観測は接続成功（`kind=tcp`、`result=open`）だけを保存する。TCP 工程の結果は同じ `run_id` の `sources.name=tcp` の 1 行に集約する。`data.host_port_counts` はホスト・ポートの組数を open、refused、missing 別に示す。missing には DNS 欠測などで接続できなかった組も含む。`data.naabu_calls` はポート別の呼び出し記録で、空配列なら naabu の呼び出し記録はない。個別行がないポートの閉鎖は断定できない。旧形式の履歴には拒否・欠測の個別行もある。
+
+## 実行ごとに確定した対象
+
+実観測では列挙と DNS が終わると、CLI は両工程の記録と観測を同一トランザクションで保存し、コミット後に TCP 工程を開始する。日付は `runs.day`、同日の実行の区別には `run_id` を使う。対象上限で省いた候補も discovery 行として残し、選定した名前には `evidence.selected=true` を記録する。DNS 欠測や公開 IP がゼロのホストも選定一覧に含む。DNS 行の `evidence.public_ips` は接続可能範囲として選別したアドレス、`excluded_addresses` は除外した値。到達性の判断には後続の TCP 観測を使う。
+
+```sql
+SELECT d.root, d.host, json_extract(n.data, '$.evidence.public_ips') AS public_ips
+FROM observations AS d
+LEFT JOIN observations AS n ON n.run_id = d.run_id AND n.root = d.root
+  AND n.host = d.host AND n.kind = 'dns'
+WHERE d.run_id = :run_id AND d.kind = 'discovery'
+  AND json_extract(d.data, '$.evidence.selected') = 1
+ORDER BY d.root, d.host;
+```
+
+この記録形式を導入する前の履歴や、選定を経由しない合成入力では `selected` が未記録の場合がある。その場合、当時の選定結果は不明として扱う。
+
 ## 列挙リストを取り出す例
 
 下記の `:run_id` と `:root` はバインドする値。今回 subfinder が返した候補だけを一覧にする。過去の候補と起点を加えた行には `source = 'history-or-root'` が入る。

@@ -93,6 +93,41 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(next(o.source for o in observations if o.kind == 'discovery'), 'inventory')
         self.assertTrue(any(o.kind == 'web' and o.result == 'ok' for o in observations))
 
+    def test_targets_are_committed_before_downstream_failure(self):
+        import sqlite3
+        from contextlib import closing
+        from open_edge.adapters import Adapters
+        from open_edge.cli import execute
+        from open_edge.collectors import collect_stages
+
+        self.config.limits['max_hosts'] = 1
+        with tempfile.TemporaryDirectory() as output:
+            database = Path(output) / 'history.sqlite3'
+
+            def inspect_then_fail(*args):
+                with closing(sqlite3.connect(database)) as db:
+                    rows = db.execute("""
+                        SELECT host, json_extract(data, '$.evidence.selected')
+                        FROM observations WHERE kind='discovery' ORDER BY host
+                    """).fetchall()
+                    self.assertEqual([host for host, selected in rows if selected], ['example.test'])
+                    self.assertEqual(sum(selected == 0 for _, selected in rows), 3)
+                    ips, = db.execute("""
+                        SELECT json_extract(data, '$.evidence.public_ips') FROM observations WHERE kind='dns'
+                    """).fetchone()
+                    self.assertEqual(ips, '["8.8.8.8"]')
+                raise RuntimeError('downstream interrupted')
+
+            def synthetic_stages(config, known):
+                return collect_stages(config, known, FakeRunner, adapters=Adapters(scan=inspect_then_fail))
+
+            with patch('open_edge.collectors.collect_stages', synthetic_stages):
+                with self.assertRaisesRegex(RuntimeError, 'downstream interrupted'):
+                    execute(self.config, output, '2026-01-01')
+            with closing(sqlite3.connect(database)) as db:
+                self.assertEqual(db.execute('SELECT status FROM runs').fetchone()[0], 'failed')
+                self.assertEqual(db.execute('SELECT count(*) FROM observations').fetchone()[0], 5)
+
     def test_empty_ports(self):
         self.config.tcp_ports = []
         self.config.web_ports = []

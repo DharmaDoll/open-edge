@@ -12,6 +12,25 @@ from .rules import evaluate
 from .store import Store, execution_lock
 
 
+def compact_tcp(batch, records):
+    """Keep host-level detections and one bounded TCP coverage record."""
+    tcp = [o for o in batch if o.kind == 'tcp']
+    calls = [r for r in records if r['name'] == 'naabu']
+    if not tcp and not calls:
+        return batch, records
+    counts = {result: 0 for result in ('open', 'refused', 'missing')}
+    for o in tcp:
+        counts[o.result] += 1
+    # IP lists already exist in the DNS snapshot. Retain call parameters
+    # and failures without copying every input IP for each configured port.
+    batches = [{k: v for k, v in r.items() if k != 'inputs'} for r in calls]
+    failed = any(r['status'] in ('failed', 'partial') for r in calls)
+    coverage = {'name': 'tcp', 'status': 'partial' if counts['missing'] or failed else 'success',
+                'host_port_counts': counts, 'naabu_calls': batches}
+    return ([o for o in batch if o.kind != 'tcp' or o.result == 'open'],
+            [r for r in records if r['name'] != 'naabu'] + [coverage])
+
+
 def execute(config, output, day, fixture=None, collector=None):
     output = Path(output).resolve()
     with execution_lock(output):
@@ -23,20 +42,34 @@ def execute(config, output, day, fixture=None, collector=None):
             prepared = load_fixture(fixture, config) if fixture else None
             run_id = store.start(day, config)
             try:
-                if prepared is None:
-                    if collector is None:
-                        from .collectors import collect
-                        collector = collect
-                    prepared = collector(config, store.known_hosts(config.domains))
-                observations, sources = prepared
-                store.collect(run_id, observations, sources)
-                previous = store.previous(config.domains)
+                if prepared is not None:
+                    stages = [prepared]
+                elif collector is not None:
+                    stages = [collector(config, store.known_hosts(config.domains))]
+                else:
+                    from .collectors import collect_stages
+                    stages = collect_stages(config, store.known_hosts(config.domains))
+                observations, sources = [], []
+                had_observations = False
+                for batch, records in stages:
+                    had_observations |= bool(batch)
+                    batch, records = compact_tcp(batch, records)
+                    store.collect(run_id, batch, records)
+                    observations.extend(batch)
+                    sources.extend(records)
+                detected_ports = {(o.root, o.host, o.target) for o in observations if o.kind == 'tcp'}
+                # Without individual negative evidence, a prior port cannot be reassessed.
+                previous = {
+                    key: prior for key, prior in store.previous(config.domains).items()
+                    if prior['rule'] != 'PORT-001'
+                    or (prior['root'], prior['host'], prior['target']) in detected_ports
+                }
                 store.save_evaluation_input(run_id, observations, previous, day)
                 evaluations = evaluate(observations, previous, day)
                 missing = any(o.result in ('missing', 'unknown') for o in observations)
                 failed_sources = any(s['status'] in ('partial', 'failed') for s in sources)
                 status = 'partial' if missing or failed_sources else 'success'
-                if failed_sources and not observations:
+                if failed_sources and not had_observations:
                     status = 'failed'
                 store.finalize(run_id, evaluations, status)
                 if config.llm_summary:

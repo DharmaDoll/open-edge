@@ -135,7 +135,7 @@ class ToolRunner:
             return None
 
 
-def collect(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check, adapters=None):
+def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check, adapters=None):
     adapters = adapters or Adapters()
     work_dir = config.tools.get('work_dir')
     if work_dir:
@@ -144,7 +144,8 @@ def collect(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check,
         try:
             runner = runner_factory(config, temporary)
         except (OSError, ValueError) as error:
-            return [], [{'name': 'tools', 'status': 'failed', 'reason': type(error).__name__ + ': tools lock unavailable'}]
+            yield [], [{'name': 'tools', 'status': 'failed', 'reason': type(error).__name__ + ': tools lock unavailable'}]
+            return
         observations = adapters.discover(runner, config.domains, known_hosts)
         for observation in observations:
             observation.validate(config)
@@ -159,13 +160,32 @@ def collect(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check,
                 runner.records.append({'name': 'scope', 'status': 'partial', 'reason': 'configured max_hosts exceeded',
                                        'selected': len(hosts), 'omitted': len(omitted)})
         dns, addresses = adapters.resolve(runner, hosts)
+        for observation in observations:
+            observation.evidence['selected'] = (observation.root, observation.host) in hosts
+        for observation in dns:
+            observation.validate(config)
+            accepted, rejected, _ = addresses[(observation.root, observation.host)]
+            observation.evidence.update(public_ips=list(accepted), excluded_addresses=list(rejected))
+        boundary = len(runner.records)
+        yield observations + dns, runner.records[:boundary]
+
         runner.schedule = Schedule(config)
         runner.schedule.configure(addresses, config.domains)
         tcp = adapters.scan(runner, addresses, connector)
+        for observation in tcp:
+            observation.validate(config)
         before_web = len(runner.records)
+        yield tcp, runner.records[boundary:before_web]
         web = adapters.observe(runner, tcp)
-        observations.extend([*dns, *tcp, *web])
-        for observation in observations:
+        for observation in web:
             observation.validate(config)
         web_records = sorted(runner.records[before_web:], key=lambda r: (r.get('inputs', []), r.get('args', [])))
-        return observations, runner.records[:before_web] + web_records
+        yield web, web_records
+
+
+def collect(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check, adapters=None):
+    observations, sources = [], []
+    for batch, records in collect_stages(config, known_hosts, runner_factory, connector, adapters):
+        observations.extend(batch)
+        sources.extend(records)
+    return observations, sources
