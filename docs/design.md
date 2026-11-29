@@ -20,7 +20,7 @@ CLI が上から順に呼び出す。判定と状態更新の計算部分は引�
 
 ## 2. 入力と観測契約
 
-[設定例](../config/example.toml) の `domains` を資産入力とする。**ポートスキャンは、管理者が実行前に `tcp_ports` に列挙した番号だけを対象とする。** 各番号は 1～65535 の整数とする。naabu の `-p` にこの一覧を明示的に渡し、Python による補完確認も同じ一覧に限定する。一覧が未指定または空ならスキャン工程をスキップする。
+[設定例](../config/example.toml) の `domains` を資産入力とする。**ポートスキャンは、管理者が実行前に `tcp_ports` に列挙した番号だけを対象とする。** 各番号は 1～65535 の整数とする。一覧の各ポートについて naabu を1回ずつ起動し、`-p` にその番号を渡す。Python による補完確認も同じ一覧に限定する。一覧が未指定または空ならスキャン工程をスキップする。
 
 Web 観測は `tcp_ports` のうち `web_ports` にも列挙され、TCP 接続に成功したポートに限る。設定例では 80・8080 が HTTP、443・8443 が HTTPS。`tcp_ports` に含まれない Web ポートや、対応方式が定義されていない Web ポートがあれば、観測開始前に該当項目を示して終了する。
 
@@ -61,8 +61,8 @@ pdtm の `-i subfinder,dnsx,naabu,httpx` と `-bp` で必要なバイナリを�
 |---|---|
 | subfinder | `subfinder -dL roots.txt -json -cs -silent -duc`。登録起点を入力し、JSONL の名前と列挙元を取り込む。利用する受動データ源と認証情報の有無を記録する。[公式仕様](https://docs.projectdiscovery.io/opensource/subfinder/usage) |
 | dnsx | `dnsx -l names.txt -{record_type} -recon -e {other_types} -rcode noerror,nxdomain,servfail,refused -json -silent -duc`。`record_type` は a、aaaa、cname を別々に指定する。`other_types` には対象以外の全種類（axfr を含む）を列挙し、問い合わせを一種類に限定する。dnsx 1.3.1 の空応答フィルターを避け、NOERROR の空応答と NXDOMAIN を保存する。CNAME 参照先の照会も別の入力で行う。問い合わせ名・型ごとの応答を保存し、JSONL に現れない対象は欠測として扱う。[公式仕様](https://docs.projectdiscovery.io/opensource/dnsx/usage) |
-| naabu | `naabu -l validated-ips.txt -p <tcp_portsのカンマ区切り> -s c -Pn -json -silent -duc`。ホスト探索を省略し、設定済みのポートへの TCP 接続だけを実行する。収集器が `-rate`・`-c`・`-timeout`・`-retries` を明示する。top-ports、smart-scan、サービス探索、nmap 連携は無効にする。成功した IP・ポートを元のホスト名へ対応付ける。[公式仕様](https://docs.projectdiscovery.io/opensource/naabu/usage) |
-| httpx | `httpx -u <httpまたはhttps>://<検証済みIP>:<設定済みポート>/ -H 'Host: <元のauthority>' -nfs -json -sc -title -location -bp=4000 -strip=html -silent -duc`。IPv6 の URL は角括弧を使い、Host は元のホスト名を使用し、80・443 以外ではポートも含め、HTTPS では `-sni <元のホスト名>` を追加する。転送追従は無効とし、指定方式だけでトップページを取得する。収集器が `-rl`・`-t`・`-timeout`・`-rstr` を明示する。本文抜粋はメモリ内で表示テキストに整形し、保存項目を選別する。[公式仕様](https://docs.projectdiscovery.io/opensource/httpx/usage) |
+| naabu | `naabu -l validated-ips.txt -p <設定した1ポート> -c 1 -s c -Pn -json -silent -duc`。ホスト探索を省略し、設定済みのポートへの TCP 接続だけを実行する。収集器が `-rate`・`-c`・`-timeout`・`-retries` を明示する。top-ports、smart-scan、サービス探索、nmap 連携は無効にする。成功した IP・ポートを元のホスト名へ対応付ける。[公式仕様](https://docs.projectdiscovery.io/opensource/naabu/usage) |
+| httpx | `httpx -l url.txt -H 'Host: <元のauthority>' -nfs -json -sc -title -location -bp=4000 -strip=html -silent -duc`。`url.txt` には検証済み IP と設定ポートを含むトップページ URL を1件書く。IPv6 の URL は角括弧を使い、Host は元のホスト名を使用し、80・443 以外ではポートも含め、HTTPS では `-sni <元のホスト名>` を追加する。転送追従は無効とし、指定方式だけでトップページを取得する。収集器が `-rl`・`-t`・`-timeout`・`-rstr` を明示する。本文抜粋はメモリ内で表示テキストに整形し、保存項目を選別する。[公式仕様](https://docs.projectdiscovery.io/opensource/httpx/usage) |
 
 HTTPS は証明書検証を省略してページを観測する。httpx の確認時点の公式ソースには TLS の `InsecureSkipVerify: true` があり、この方針に沿う。実運用で固定する版についてもこの挙動を確認する。[公式ソース](https://github.com/projectdiscovery/httpx/blob/dev/common/httpx/httpx.go)
 
@@ -76,16 +76,18 @@ Web の初期実装ではトップページの最初の応答までを採用し�
 
 ## 3. SQLite の保存単位
 
+列・制約・JSON と集計例は [SQLite スキーマ](database-schema.md) を参照する。
+
 | 表 | キーと記録内容 |
 |---|---|
 | `runs` | 毎回新しい実行 ID。対象日、タイムゾーン、開始・終了時刻、実行状態、適用ルール版と判定に使った設定を保存。対象日は重複可。 |
 | `sources` | 実行 ID と工程名。予定・実行結果、版、失敗理由、観測できた範囲を保存。 |
 | `hosts` / `observations` | 起点と正規化名でホストを識別。観測は個別 ID を持ち、実行・ホスト・工程に結び付けて追記する。実行別の出典もここから復元する。 |
-| `evaluations` | 実行 ID と所見キーごとに、ルール版、今回の判定、参照した今回・過去の観測 ID、当時の表示状態を保存。欠測や適合も残す。 |
+| `evaluations` | 実行 ID と所見キーごとに、今回の判定、参照した今回・過去の観測 ID、当時の表示状態を保存。欠測や適合も残す。適用ルール版は `run_id` で `runs.rule_version` を参照する。 |
 | `findings` / `events` | 所見キーは「ルール ID、起点、正規化名、対象」の組。最新状態、初回・最終確認時刻を所見に持ち、遷移はイベント ID・実行 ID・前後の状態とともに追記する。 |
 | `outbox` | 配送種別、配送キー、対象実行またはイベント、配送状態。違反の配送キーはイベント ID で一意。日次通知は対象日から日別索引を引ける。 |
 
-過去のレポートはその実行の観測と判定記録から生成する。後日の所見更新で過去の表示が変わらないようにする。日別索引用に「対象日、実行 ID」、比較用に「ホスト、種別、対象、観測時刻」で検索できるよう索引を設ける。
+過去のレポートはその実行の観測と判定記録から生成する。後日の所見更新で過去の表示が変わらないようにする。日別索引用に「対象日、開始時刻」、比較用に「起点、ホスト、種別、対象、観測時刻」で検索できるよう索引を設ける。
 
 ### 実行境界と障害回復
 
@@ -144,7 +146,7 @@ M3 では端末のスケジューラが設定した時刻にこの CLI を起動
 
 ## 7. 実装の入口
 
-`uv run python -m open_edge` から `run`、`report`、`tools-lock` を呼び出す。`run --fixture` は共通の観測形式を使って収集工程を差し替える。`report` は SQLite から HTML を再生成して未配送通知を処理する。実行例は [README](../README.md) に記載した。
+`uv run python -m open_edge` から `run`、`report`、`tools-lock`、`replay` を呼び出す。`run --fixture` は共通の観測形式を使って収集工程を差し替える。`report` は SQLite から HTML を再生成して未配送通知を処理する。実行例は [README](../README.md) に記載した。
 
 任意の LLM はローカル Ollama の `/api/chat` を初期接続先とした。分類・説明・根拠・確認提案の文字列と、入力中に存在する観測参照の配列だけを受け取り、モデル・入力・プロンプト版でキャッシュする。呼び出し回数の上限は `summary.max_calls_per_run`、モデルは `summary.model` で指定する。
 
