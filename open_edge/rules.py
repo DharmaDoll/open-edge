@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import json
 from .model import fingerprint
 
-VERSION = '1'
+VERSION = '2'
 
 
 @dataclass
@@ -20,6 +20,20 @@ class Evaluation:
     @property
     def key(self):
         return json.dumps([self.rule, self.root, self.host, self.target], ensure_ascii=False)
+
+
+def dns_result(observation):
+    """Pure decision over DNS evidence; accept legacy synthetic snapshots."""
+    evidence = observation.evidence
+    query = evidence.get('cname_query', evidence.get('cname'))
+    if not isinstance(query, dict):
+        return observation.result if observation.result in ('clear', 'dangling', 'missing') else 'missing'
+    if query.get('rcode') not in ('NOERROR', 'NXDOMAIN'):
+        return 'missing'
+    if not query.get('values'):
+        return 'clear'
+    target_code = evidence.get('target_answer', {}).get('rcode')
+    return {'NXDOMAIN': 'dangling', 'NOERROR': 'clear'}.get(target_code, 'missing')
 
 
 def evaluate_observation(observation, previous, day):
@@ -44,7 +58,11 @@ def evaluate_observation(observation, previous, day):
         key = Evaluation('DNS-001', **common, verdict='', detail='').key
         prior = previous.get(key, {}).get('data', {})
         cname = o.evidence.get('cname')
-        candidate = o.result == 'dangling'
+        if isinstance(cname, dict):
+            cname = None
+        result = dns_result(o)
+        missing = result == 'missing'
+        candidate = result == 'dangling'
         dates = prior.get('dates', []) if prior.get('cname') == cname else []
         dates = sorted(set(dates + [day])) if candidate else []
         return [Evaluation('DNS-001', **common, verdict='unknown' if missing else ('review' if candidate else 'pass'), detail='残存 CNAME 候補' if candidate else ('欠測' if missing else '残存の証拠なし'), data={'cname': cname, 'dates': dates})]

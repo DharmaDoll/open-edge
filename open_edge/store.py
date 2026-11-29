@@ -41,7 +41,9 @@ CREATE TABLE IF NOT EXISTS summaries (
 CREATE TABLE IF NOT EXISTS annotations (
  run_id TEXT NOT NULL REFERENCES runs(id), observation_id INTEGER NOT NULL,
  status TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(run_id,observation_id));
-PRAGMA user_version=1;
+CREATE TABLE IF NOT EXISTS evaluation_inputs (
+ run_id TEXT PRIMARY KEY REFERENCES runs(id), data TEXT NOT NULL);
+PRAGMA user_version=2;
 '''
 
 
@@ -62,7 +64,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute('PRAGMA foreign_keys=ON')
         version = self.db.execute('PRAGMA user_version').fetchone()[0]
-        if version not in (0, 1):
+        if version not in (0, 1, 2):
             raise ValueError('unsupported database schema')
         self.db.executescript(SCHEMA)
 
@@ -90,6 +92,14 @@ class Store:
                 cursor = self.db.execute('INSERT INTO observations(run_id,root,host,kind,target,observed_at,data) VALUES(?,?,?,?,?,?,?)', (run_id, o.root, o.host, o.kind, o.target, o.observed_at, json.dumps(asdict(o))))
                 o.id = cursor.lastrowid
                 self.db.execute('UPDATE observations SET data=? WHERE id=?', (json.dumps(asdict(o)), o.id))
+
+    def save_evaluation_input(self, run_id, observations, previous, day):
+        # Exact inputs, independent of subsequently added runs and observations.
+        payload = {'rule_version': VERSION, 'day': day,
+                   'observations': [asdict(o) for o in observations], 'previous': previous}
+        with self.db:
+            self.db.execute('INSERT INTO evaluation_inputs VALUES(?,?)',
+                            (run_id, json.dumps(payload, sort_keys=True)))
 
     def previous(self, roots):
         previous = {}

@@ -63,7 +63,13 @@ def render_run(store, output, run):
         observation['local_time'] = local_time(observation['observed_at'], config)
         body += '<pre id="observation-' + str(row['id']) + '">' + escape(json.dumps(observation, ensure_ascii=False, indent=2)) + '</pre>'
     for row in store.db.execute('SELECT * FROM annotations WHERE run_id=?', (run['id'],)):
-        body += '<p>ページ要約 ' + escape(row['status']) + '</p><pre>' + escape(row['data']) + '</pre>'
+        annotation = json.loads(row['data'])
+        body += '<p>AI の補足説明（固定判定とは別の参考情報） ' + escape(row['status']) + '</p>'
+        for ref in annotation.get('result', {}).get('evidence_refs', []):
+            observation_id = annotation.get('observation_refs', {}).get(ref)
+            if observation_id is not None:
+                body += evidence_link(store, observation_id) + ' '
+        body += '<pre>' + escape(row['data']) + '</pre>'
     atomic_write(output / 'reports/runs' / (run['id'] + '.html'), page('実行 ' + run['id'], body))
 
 

@@ -4,6 +4,7 @@ from datetime import date, datetime
 import json
 from pathlib import Path
 import sys
+import sqlite3
 from zoneinfo import ZoneInfo
 from .model import Config, load_fixture
 from .report import publish
@@ -30,6 +31,7 @@ def execute(config, output, day, fixture=None, collector=None):
                 observations, sources = prepared
                 store.collect(run_id, observations, sources)
                 previous = store.previous(config.domains)
+                store.save_evaluation_input(run_id, observations, previous, day)
                 evaluations = evaluate(observations, previous, day)
                 missing = any(o.result in ('missing', 'unknown') for o in observations)
                 failed_sources = any(s['status'] in ('partial', 'failed') for s in sources)
@@ -39,7 +41,7 @@ def execute(config, output, day, fixture=None, collector=None):
                 store.finalize(run_id, evaluations, status)
                 if config.llm_summary:
                     from .summary import annotate
-                    annotate(store, run_id, observations, evaluations, config)
+                    annotate(store, run_id, observations, evaluations, config, previous=previous, sources=sources)
                 publish(store, output, day)
                 return {'success': 0, 'partial': 1, 'failed': 2}[status], run_id
             except Exception:
@@ -64,8 +66,16 @@ def main(argv=None):
     lock = sub.add_parser('tools-lock', help='指定したバイナリの版と SHA256 を固定')
     lock.add_argument('--config', required=True, type=Path)
     lock.add_argument('--output', required=True, type=Path)
+    replay = sub.add_parser('replay', help='保存済み入力のオフライン再判定（読み取り専用）')
+    replay.add_argument('--output', required=True, type=Path)
+    replay.add_argument('--run-id', required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == 'replay':
+            from .replay import replay_run
+            result = replay_run(args.output / 'history.sqlite3', args.run_id)
+            print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+            return 0 if result['matches_saved'] else 1
         if args.command == 'tools-lock':
             from .collectors import lock_tools
             lock_tools(Config.load(args.config), args.output)
@@ -90,7 +100,7 @@ def main(argv=None):
     except BlockingIOError:
         print('同じ出力先で実行中です', file=sys.stderr)
         return 3
-    except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError, sqlite3.Error) as error:
         print(f'実行失敗: {error}', file=sys.stderr)
         return 2
 

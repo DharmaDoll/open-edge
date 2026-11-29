@@ -39,6 +39,7 @@ class CollectorTests(unittest.TestCase):
     def setUp(self):
         self.config = Config.load('fixtures/config.toml')
         self.config.limits['rate'] = 1000000
+        self.config.limits['ip_interval_ms'] = 1
 
     def test_scope_ports_dns_web(self):
         checks = []
@@ -52,12 +53,13 @@ class CollectorTests(unittest.TestCase):
         self.assertIn('historical.example.test',hosts)
         scan = next(c for c in runner.calls if c[0]=='naabu')
         self.assertEqual(scan[1],['8.8.8.8'])
-        self.assertEqual(scan[2][scan[2].index('-p')+1], '22,25,80,443,8080')
+        self.assertEqual([args[args.index('-p') + 1] for tool, _, args in runner.calls if tool == 'naabu'], ['22','25','80','443','8080'])
         self.assertNotIn(('8.8.8.8',443),checks)
         self.assertTrue(all(port in self.config.tcp_ports for ip,port in checks))
         self.assertTrue(all(ip=='8.8.8.8' for ip,port in checks))
         self.assertEqual(next(o.result for o in observations if o.host=='a.example.test' and o.kind=='tcp' and o.target=='25'), 'refused')
-        self.assertEqual(next(o.result for o in observations if o.host=='old.example.test' and o.kind=='dns'), 'dangling')
+        self.assertEqual(next(o.result for o in observations if o.host=='old.example.test' and o.kind=='dns'), 'ok')
+        self.assertEqual(next(e.verdict for e in evaluate(observations, {}, '2026-01-01') if e.host=='old.example.test' and e.rule=='DNS-001'), 'review')
         web = next(o for o in observations if o.host=='a.example.test' and o.kind=='web' and o.result=='ok')
         self.assertEqual(web.evidence['text'],'Sign in')
         self.assertEqual(web.evidence['location'],'https://external.test/')
@@ -76,6 +78,20 @@ class CollectorTests(unittest.TestCase):
                 self.assertEqual({'a','aaaa','cname','ns','txt','srv','ptr','mx','soa','axfr','caa'} - excluded, {selected})
         self.assertFalse(any('external.test' in url for c in runner.calls if c[0]=='httpx' for url in c[1]))
         self.assertFalse(any(e.verdict=='violation' for e in evaluate(observations,{},'2026-01-01')))
+
+    def test_discovery_adapter_can_be_replaced_without_changing_downstream(self):
+        from open_edge.adapters import Adapters
+        def alternate(runner, roots, known):
+            runner.records.append({'name': 'inventory', 'status': 'success'})
+            return [Observation(roots[0], roots[0], 'discovery', roots[0], 'found',
+                                '2026-01-01T00:00:00Z', 'inventory', {})]
+        observations, sources = collect(self.config, [], FakeRunner, lambda *_: 'refused',
+                                       adapters=Adapters(discover=alternate))
+        calls = FakeRunner.instances[-1].calls
+        self.assertNotIn('subfinder', {tool for tool, _, _ in calls})
+        self.assertEqual({tool for tool, _, _ in calls}, {'dnsx', 'naabu', 'httpx'})
+        self.assertEqual(next(o.source for o in observations if o.kind == 'discovery'), 'inventory')
+        self.assertTrue(any(o.kind == 'web' and o.result == 'ok' for o in observations))
 
     def test_empty_ports(self):
         self.config.tcp_ports = []
@@ -113,7 +129,7 @@ class CollectorTests(unittest.TestCase):
         obs,sources = collect(self.config,[('example.test','historical.example.test')],FailedRunner,lambda *_: self.fail('failed scan must remain missing'))
         self.assertIn('historical.example.test',{o.host for o in obs})
         self.assertTrue(all(o.result=='missing' for o in obs if o.kind=='tcp'))
-        self.assertEqual(sum(s['status']=='failed' for s in sources),2)
+        self.assertEqual([s['name'] for s in sources if s['status']=='failed'], ['subfinder'] + ['naabu'] * len(self.config.tcp_ports))
 
     def test_dns_unknown_does_not_add_day(self):
         from dataclasses import asdict

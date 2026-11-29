@@ -93,7 +93,7 @@ class Config:
     report_timezone: str = 'Asia/Tokyo'
     llm_summary: bool = False
     tools: dict = field(default_factory=dict)
-    limits: dict = field(default_factory=lambda: {'timeout': 10, 'rate': 10, 'concurrency': 2, 'process_timeout': 600})
+    limits: dict = field(default_factory=lambda: {'timeout': 10, 'rate': 10, 'concurrency': 10, 'process_timeout': 600, 'ip_interval_ms': 100})
     summary: dict = field(default_factory=dict)
 
     @classmethod
@@ -157,7 +157,7 @@ class Observation:
         if self.kind not in allowed:
             raise ValueError('observation.kind: unsupported')
         results = {'discovery': {'found', 'missing'}, 'tcp': {'open', 'refused', 'missing'},
-                   'web': {'ok', 'missing'}, 'dns': {'clear', 'dangling', 'missing'},
+                   'web': {'ok', 'missing'}, 'dns': {'ok', 'clear', 'dangling', 'missing'},
                    'synthetic': {'violation', 'pass', 'unknown'}}
         if self.result not in results[self.kind]:
             raise ValueError('observation.result: unsupported value for kind')
