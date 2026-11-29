@@ -15,12 +15,15 @@ from urllib.parse import urljoin
 from .model import Observation, SCHEMES, clean_url, display_text, hostname, in_scope, public_ip, utc_now
 
 TOOLS = ('subfinder', 'dnsx', 'naabu', 'httpx')
-MARKERS = {'subfinder': '-collect-sources', 'dnsx': '-rcode', 'naabu': '-scan-type', 'httpx': '-no-fallback-scheme'}
+MARKERS = {'subfinder': '-collect-sources', 'dnsx': '-exclude-type', 'naabu': '-scan-type', 'httpx': '-no-fallback-scheme'}
 
 
-def command(argv, timeout=30, limit=8_000_000):
+def command(argv, timeout=30, limit=8_000_000, config_dir=None):
     """Drain both streams with bounded memory, wall time and no shell expansion."""
     environment = {k: v for k, v in os.environ.items() if not k.lower().endswith('_proxy')}
+    if config_dir is not None:
+        Path(config_dir).mkdir(parents=True, exist_ok=True)
+        environment['XDG_CONFIG_HOME'] = str(Path(config_dir).resolve())
     process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment, start_new_session=True)
     buffers = {'stdout': bytearray(), 'stderr': bytearray()}
     try:
@@ -57,6 +60,15 @@ def digest(path):
 
 
 def lock_tools(config, output):
+    with tempfile.TemporaryDirectory(prefix='open-edge-versions-', dir=Path(output).resolve().parent) as directory:
+        versions = inspect_tools(config, directory)
+    # Explicit lock operation creates a new file; upgrades require a new path.
+    with Path(output).open('x') as stream:
+        json.dump(versions, stream, indent=2)
+        stream.write('\n')
+
+
+def inspect_tools(config, directory):
     versions = {}
     for name in TOOLS:
         candidate = config.tools.get(name, name)
@@ -64,18 +76,15 @@ def lock_tools(config, output):
         if not executable:
             raise ValueError(f'tools.{name}: executable missing')
         executable = str(Path(executable).resolve())
-        code, out, err = command([executable, '-h'])
+        code, out, err = command([executable, '-h'], config_dir=directory)
         if code or MARKERS[name] not in out + err:
             raise ValueError(f'tools.{name}: incompatible CLI (ProjectDiscovery required)')
-        code, out, err = command([executable, '-version'])
+        code, out, err = command([executable, '-version'], config_dir=directory)
         version = re.search(r'v?\d+\.\d+\.\d+', out + err)
         if code or not version:
             raise ValueError(f'tools.{name}: version unavailable')
         versions[name] = {'path': executable, 'version': version.group(), 'sha256': digest(executable)}
-    # Explicit lock operation creates a new file; upgrades require a new path.
-    with Path(output).open('x') as stream:
-        json.dump(versions, stream, indent=2)
-        stream.write('\n')
+    return versions
 
 
 class ToolRunner:
@@ -107,7 +116,7 @@ class ToolRunner:
                 argv += ['-config', str(self.settings)]
             if tool == 'subfinder':
                 argv += ['-pc', self.config.tools.get('provider_config', str(self.settings))]
-            code, stdout, _ = command(argv, self.config.limits['process_timeout'])
+            code, stdout, _ = command(argv, self.config.limits['process_timeout'], config_dir=self.directory / 'xdg')
             record['exit_code'] = code
             if code:
                 raise ValueError('tool returned a nonzero exit code')
@@ -138,7 +147,13 @@ def tcp_check(ip, port, timeout):
 def dns_query(runner, names, record_type):
     if not names:
         return {}
-    rows = runner.run('dnsx', sorted(names), ['-' + record_type, '-rcode', 'noerror,nxdomain,servfail,refused', '-json', '-rl', str(runner.config.limits['rate']), '-t', str(runner.config.limits['concurrency']), '-retry', '1'])
+    # dnsx 1.3.1 filters empty answers with explicit record selectors. Recon
+    # preserves them; excluding every other type keeps this a single-type query.
+    query_types = ('a', 'aaaa', 'cname', 'ns', 'txt', 'srv', 'ptr', 'mx', 'soa', 'axfr', 'caa')
+    excluded = ','.join(kind for kind in query_types if kind != record_type)
+    rows = runner.run('dnsx', sorted(names), ['-' + record_type, '-recon', '-e', excluded,
+        '-rcode', 'noerror,nxdomain,servfail,refused', '-json', '-rl', str(runner.config.limits['rate']),
+        '-t', str(runner.config.limits['concurrency']), '-retry', '1'])
     result = {}
     for row in rows or []:
         try:
@@ -157,7 +172,10 @@ def dns_query(runner, names, record_type):
 
 
 def collect(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check):
-    with tempfile.TemporaryDirectory(prefix='open-edge-') as temporary:
+    work_dir = config.tools.get('work_dir')
+    if work_dir:
+        Path(work_dir).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='open-edge-', dir=work_dir) as temporary:
         try:
             runner = runner_factory(config, temporary)
         except (OSError, ValueError) as error:
@@ -177,6 +195,15 @@ def collect(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check)
                     provenance[name] = row.get('sources', [])
         for root, host in sorted(hosts):
             observations.append(Observation(root, host, 'discovery', host, 'found', utc_now(), 'subfinder' if host in provenance else 'history-or-root', {'sources': provenance.get(host, [])}))
+        host_limit = config.limits.get('max_hosts')
+        if host_limit is not None:
+            roots = {(root, root) for root in config.domains}
+            ordered = sorted(roots) + sorted(hosts - roots)
+            omitted = ordered[host_limit:]
+            hosts = set(ordered[:host_limit])
+            if omitted:
+                runner.records.append({'name': 'scope', 'status': 'partial', 'reason': 'configured max_hosts exceeded',
+                                       'selected': len(hosts), 'omitted': len(omitted)})
         names = {host for _, host in hosts}
         # Query types separately so one combined status cannot hide a failure.
         answers = {kind: dns_query(runner, names, kind) for kind in ('a', 'aaaa', 'cname')}
@@ -261,7 +288,10 @@ def web_observation(runner, root, host, port, ips):
     for ip in ips:
         authority = '[' + ip + ']' if ':' in ip else ip
         url = f'{scheme}://{authority}:{port}/'
-        args = ['-nfs', '-json', '-sc', '-title', '-location', '-bp', '4000', '-strip', '-H', f'Host: {host}:{port}', '-rl', str(runner.config.limits['rate']), '-t', '1', '-timeout', str(runner.config.limits['timeout']), '-rstr', '262144']
+        host_header = host if port in (80, 443) else f'{host}:{port}'
+        # These dynamic-value flags need explicit '=' values. Bare -strip can
+        # consume the following -H flag in httpx 1.12.0, dropping the Host header.
+        args = ['-nfs', '-json', '-sc', '-title', '-location', '-bp=4000', '-strip=html', '-H', f'Host: {host_header}', '-rl', str(runner.config.limits['rate']), '-t', '1', '-timeout', str(runner.config.limits['timeout']), '-rstr', '262144']
         if scheme == 'https':
             args += ['-sni', host]
         rows = runner.run('httpx', [url], args)

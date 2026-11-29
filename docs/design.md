@@ -33,6 +33,8 @@ Web 観測は `tcp_ports` のうち `web_ports` にも列挙され、TCP 接続�
 
 例えば、合成入力の同じホストについて「TCP／443／成功」「TCP／25／拒否」「TCP／8080／タイムアウト」を別々の観測として保存する。工程が予定対象を一部しか返さなければ、未取得の対象には欠測理由を付ける。列挙工程そのものが失敗して未知の名前の数が分からない場合は、その範囲を工程単位の欠測として示す。
 
+`limits.max_hosts` を指定すると、登録起点を優先して後続の DNS・TCP・Web の対象数を制限する。列挙した全名称は発見観測として保存し、上限超過による省略件数を工程の部分欠測として報告する。
+
 ### M2 の収集器
 
 | 工程 | 使用ツールと入出力 |
@@ -45,6 +47,10 @@ Web 観測は `tcp_ports` のうち `web_ports` にも列挙され、TCP 接続�
 | 公開の変化・EXPOSURE-001 | **Python の判定関数と sqlite3** で subfinder・dnsx・naabu・Web 観測の確定履歴を比較する。初観測のホスト・到達ポート・ページを抽出する。 |
 | SSH の公開 | **naabu** で設定に含まれる 22 番への到達を記録する。認証方式は不明として保存する。実効設定を取得する観測元は将来追加する。 |
 
+### ツールの導入と更新
+
+pdtm の `-i subfinder,dnsx,naabu,httpx` と `-bp` で必要なバイナリをプロジェクト内に導入する。更新は pdtm の `-u` で行い、更新後に `tools-lock` の版・SHA256 を作り直す。日次実行はそのロックを照合する。子プロセスの設定ディレクトリは専用の `XDG_CONFIG_HOME` とし、`tools.work_dir` を指定した場合はその配下で一時領域を作成する。[pdtm 公式仕様](https://github.com/projectdiscovery/pdtm)
+
 ### ツールの呼び出し契約
 
 以下は実装する引数の形を示す。Python の `subprocess` に引数配列で渡し、各工程の出力を検証して次の入力を生成する。実行バイナリの版、引数、入力対象、終了コードを工程記録に残す。呼び出し時には専用設定を明示し、ユーザーの既存ツール設定による対象や動作の追加を防ぐ。`tools-lock` が各バイナリの版と SHA256 を保存し、実行時に照合する。模擬入出力による確認は `tests/` で行う。
@@ -52,9 +58,9 @@ Web 観測は `tcp_ports` のうち `web_ports` にも列挙され、TCP 接続�
 | ツール | 引数の形と出力の扱い |
 |---|---|
 | subfinder | `subfinder -dL roots.txt -json -cs -silent -duc`。登録起点を入力し、JSONL の名前と列挙元を取り込む。利用する受動データ源と認証情報の有無を記録する。[公式仕様](https://docs.projectdiscovery.io/opensource/subfinder/usage) |
-| dnsx | `dnsx -l names.txt -{record_type} -rcode noerror,nxdomain,servfail,refused -json -silent -duc`。`record_type` は a、aaaa、cname をそれぞれ別呼び出しで指定し、型ごとの応答コードを保存する。CNAME 参照先の照会も別の入力で行う。問い合わせ名・型ごとの応答を保存し、JSONL に現れない対象は欠測として扱う。[公式仕様](https://docs.projectdiscovery.io/opensource/dnsx/usage) |
+| dnsx | `dnsx -l names.txt -{record_type} -recon -e {other_types} -rcode noerror,nxdomain,servfail,refused -json -silent -duc`。`record_type` は a、aaaa、cname を別々に指定する。`other_types` には対象以外の全種類（axfr を含む）を列挙し、問い合わせを一種類に限定する。dnsx 1.3.1 の空応答フィルターを避け、NOERROR の空応答と NXDOMAIN を保存する。CNAME 参照先の照会も別の入力で行う。問い合わせ名・型ごとの応答を保存し、JSONL に現れない対象は欠測として扱う。[公式仕様](https://docs.projectdiscovery.io/opensource/dnsx/usage) |
 | naabu | `naabu -l validated-ips.txt -p <tcp_portsのカンマ区切り> -s c -Pn -json -silent -duc`。ホスト探索を省略し、設定済みのポートへの TCP 接続だけを実行する。収集器が `-rate`・`-c`・`-timeout`・`-retries` を明示する。top-ports、smart-scan、サービス探索、nmap 連携は無効にする。成功した IP・ポートを元のホスト名へ対応付ける。[公式仕様](https://docs.projectdiscovery.io/opensource/naabu/usage) |
-| httpx | `httpx -u <httpまたはhttps>://<検証済みIP>:<設定済みポート>/ -H 'Host: <元のauthority>' -nfs -json -sc -title -location -bp -strip -silent -duc`。IPv6 の URL は角括弧を使い、Host は元のホスト名と必要なポートを含め、HTTPS では `-sni <元のホスト名>` を追加する。転送追従は無効とし、指定方式だけでトップページを取得する。収集器が `-rl`・`-t`・`-timeout`・`-rstr` を明示する。本文抜粋はメモリ内で表示テキストに整形し、保存項目を選別する。[公式仕様](https://docs.projectdiscovery.io/opensource/httpx/usage) |
+| httpx | `httpx -u <httpまたはhttps>://<検証済みIP>:<設定済みポート>/ -H 'Host: <元のauthority>' -nfs -json -sc -title -location -bp=4000 -strip=html -silent -duc`。IPv6 の URL は角括弧を使い、Host は元のホスト名を使用し、80・443 以外ではポートも含め、HTTPS では `-sni <元のホスト名>` を追加する。転送追従は無効とし、指定方式だけでトップページを取得する。収集器が `-rl`・`-t`・`-timeout`・`-rstr` を明示する。本文抜粋はメモリ内で表示テキストに整形し、保存項目を選別する。[公式仕様](https://docs.projectdiscovery.io/opensource/httpx/usage) |
 
 HTTPS は証明書検証を省略してページを観測する。httpx の確認時点の公式ソースには TLS の `InsecureSkipVerify: true` があり、この方針に沿う。実運用で固定する版についてもこの挙動を確認する。[公式ソース](https://github.com/projectdiscovery/httpx/blob/dev/common/httpx/httpx.go)
 

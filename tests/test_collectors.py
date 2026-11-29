@@ -64,6 +64,16 @@ class CollectorTests(unittest.TestCase):
         http = next(c for c in runner.calls if c[0]=='httpx')
         self.assertIn('-nfs',http[2])
         self.assertIn('-sni',http[2])
+        self.assertIn('-strip=html',http[2])
+        self.assertIn('-bp=4000',http[2])
+        self.assertEqual(http[2][http[2].index('-H') + 1], 'Host: a.example.test')
+        for tool, names, args in runner.calls:
+            if tool == 'dnsx':
+                selected = next(kind for kind in ('a','aaaa','cname') if '-' + kind in args)
+                excluded = set(args[args.index('-e') + 1].split(','))
+                self.assertIn('-recon', args)
+                self.assertIn('axfr', excluded)
+                self.assertEqual({'a','aaaa','cname','ns','txt','srv','ptr','mx','soa','axfr','caa'} - excluded, {selected})
         self.assertFalse(any('external.test' in url for c in runner.calls if c[0]=='httpx' for url in c[1]))
         self.assertFalse(any(e.verdict=='violation' for e in evaluate(observations,{},'2026-01-01')))
 
@@ -72,6 +82,26 @@ class CollectorTests(unittest.TestCase):
         self.config.web_ports = []
         collect(self.config,[],FakeRunner,lambda *_: self.fail('unexpected connect'))
         self.assertFalse(any(c[0] in ('naabu','httpx') for c in FakeRunner.instances[-1].calls))
+
+    def test_host_limit_preserves_discoveries_and_marks_partial(self):
+        self.config.limits['max_hosts'] = 1
+        observations, sources = collect(self.config, [], FakeRunner, lambda *_: 'refused')
+        self.assertIn('a.example.test', {o.host for o in observations if o.kind == 'discovery'})
+        self.assertEqual({o.host for o in observations if o.kind == 'tcp'}, {'example.test'})
+        scope = next(s for s in sources if s['name'] == 'scope')
+        self.assertEqual(scope['status'], 'partial')
+        self.assertEqual(scope['omitted'], 3)
+
+    def test_command_uses_writable_private_config(self):
+        import sys
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'xdg'
+            code, stdout, _ = command([sys.executable, '-c',
+                'import os,pathlib; p=pathlib.Path(os.environ["XDG_CONFIG_HOME"]); (p/"probe").write_text("ok"); print(p)'],
+                config_dir=config)
+            self.assertEqual(code, 0)
+            self.assertEqual(stdout.strip(), str(config))
+            self.assertEqual((config / 'probe').read_text(), 'ok')
 
     def test_tool_failure_retains_history(self):
         class FailedRunner(FakeRunner):

@@ -120,6 +120,8 @@ class Config:
         config.limits = defaults | config.limits
         if any(type(value) is not int or value <= 0 for value in config.limits.values()):
             raise ValueError('limits: positive integers required')
+        if config.limits.get('max_hosts', len(config.domains)) < len(config.domains):
+            raise ValueError('limits.max_hosts: must accommodate every root domain')
         if type(config.llm_summary) is not bool:
             raise ValueError('llm_summary: boolean required')
         budget = config.summary.get('max_calls_per_run', 5)

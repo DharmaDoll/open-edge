@@ -113,4 +113,30 @@ M1 は合成入力で開始できる。M2 で DNS の観測日数を表示し、
 | 3.1 | `cli.py`、`store.py`、README | ファイルロック、終了コード、中断復旧、端末停止日の表示、cron 登録例 |
 | 3.2 | `summary.py` | ローカル Ollama の任意接続、呼び出し上限、入力キャッシュ、失敗時の固定判定の継続 |
 
-検証コマンドは `uv run python -m unittest discover -s tests -v`。18 テストを実行し成功した。ProjectDiscovery の外部コマンド境界は JSONL を返す模擬実行ファイルでも確認した。実ツールを使った実在ドメインへの観測と実モデルによる要約は未実施。実運用時は導入済みの各バイナリを `tools-lock` で固定し、設定した起点で初回実行する。
+検証コマンドは `uv run python -m unittest discover -s tests -v`。20 テストを実行し成功した。ProjectDiscovery の外部コマンド境界は JSONL を返す模擬実行ファイルでも確認した。実ツールの観測結果は次節に記録する。実モデルによる要約は未実施。実運用時は pdtm で導入した各バイナリを `tools-lock` で固定する。
+
+
+## 実ツール検証 2026-11-29
+
+pdtm v0.1.5 の `-i subfinder,dnsx,naabu,httpx` で、プロジェクト内の `data/tool-validation/pdtm-bin/` に導入した。subfinder v2.17.0、dnsx v1.3.1、naabu v2.7.0、httpx v1.12.0 を使用。リリース取得時のチェックサムと pdtm 導入後のバイナリ SHA256 を照合し、`data/tool-validation/tools.lock.json` に固定した。
+
+入力は example.com、設定済み 12 ポート、毎秒 5 件、並列 1、接続待ち 3 秒で確認した。受動列挙が約 2.5 万件に達したため初回を中断し、`limits.max_hosts = 1` で起点だけを後続の DNS・TCP・Web の対象にした。列挙した名称と過去の名前は発見観測として SQLite に保存した。
+
+実ツールで確認した問題と修正は以下のとおり。
+
+- subfinder の版確認が既定の設定ディレクトリへの書き込みで失敗した。専用の `XDG_CONFIG_HOME` を子プロセスに指定した。
+- dnsx 1.3.1 の明示的レコード指定では、空の正常応答が JSONL から除外された。`-recon` と対象以外の全種類の除外を組み合わせ、一種類だけを問い合わせながら空応答を保存する方式にした。AXFR も除外する。
+- httpx 1.12.0 の値省略可能な引数が後続の Host 指定に影響した。`-bp=4000 -strip=html` と値を明示し、既定ポートの Host にはホスト名のみを指定した。修正した収集器で HTTP・HTTPS とも 200 と Example Domain のタイトル・本文を取得できた。
+
+最終の通常 CLI 実行 ID は `979bfb44988f42e0830e7a28b9777932`。開始は 2026-11-29 11:09:02 JST、終了は 11:10:45 JST。
+
+| 確認 | 結果 |
+|---|---|
+| 列挙・履歴の統合 | 26,338 名を保存。後続観測を省いた 26,337 名は scope 工程の部分欠測として記録 |
+| DNS | A・AAAA を取得。CNAME は NOERROR の空応答として保存 |
+| TCP | 80、443、8080、8443 に接続成功。ほかの設定済み 8 ポートは欠測 |
+| Web | 80・443 は HTTP 200、タイトル Example Domain、表示本文を取得。8080・8443 の Web 応答は欠測 |
+| 通知 | 違反通知 0 件。日次通知から対象日・実行別レポートを参照可能 |
+| 実行結果 | 部分欠測、終了コード 1。全ツールの工程は終了コード 0 |
+
+証拠は `data/tool-validation/results.json` と `data/tool-validation/run/history.sqlite3`、HTML は同出力先の `reports/` に保存した。TCP 到達は観測した共有公開 IP の結果として扱う。example.com の Web サービスはベストエフォートで提供されるため、継続運用の可用性基準には自社管理下の対象を用いる。[IANA の説明](https://www.iana.org/help/example-domains)

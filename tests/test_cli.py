@@ -29,8 +29,8 @@ class CliTests(unittest.TestCase):
             config=Config.load('fixtures/config.toml')
             config.tools={name:str(binary) for name in ('subfinder','dnsx','naabu','httpx')}
             config.tools['lock']=str(directory/'tools.json')
-            def cmd(args):
-                return (0,'-collect-sources -rcode -scan-type -no-fallback-scheme v1.2.3','')
+            def cmd(args, **kwargs):
+                return (0,'-collect-sources -rcode -exclude-type -scan-type -no-fallback-scheme v1.2.3','')
             with patch('open_edge.collectors.command',side_effect=cmd):
                 lock_tools(config,Path(config.tools['lock']))
             runner=ToolRunner(config,directory)
@@ -49,7 +49,7 @@ class CliTests(unittest.TestCase):
 import json, pathlib, sys
 args = sys.argv[1:]
 if '-h' in args:
-    print('-collect-sources -rcode -scan-type -no-fallback-scheme')
+    print('-collect-sources -rcode -exclude-type -scan-type -no-fallback-scheme')
     raise SystemExit()
 if '-version' in args:
     print('v1.2.3')

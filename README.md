@@ -27,34 +27,47 @@ uv のキャッシュ先が書き込めない環境では `UV_CACHE_DIR=.cache/u
 
 [設定例](config/example.toml) を `config/local.toml` にコピーし、自社の起点ドメインと観測ポートを設定する。合成データと実観測は出力ディレクトリを分ける。ポート一覧が空の場合は TCP と Web の工程をスキップする。
 
-ProjectDiscovery の subfinder、dnsx、naabu、httpx をインストールした環境で、次の設定を追加する。`httpx` は ProjectDiscovery の実行バイナリを指定する。
+ProjectDiscovery のツールは pdtm で導入・更新する。pdtm 自体は公式リリースの実行バイナリを取得するか、リリースが要求する Go 環境でビルドする。pdtm の `-bp` で配置先を指定できる。[pdtm 公式手順](https://github.com/projectdiscovery/pdtm)
+
+```sh
+mkdir -p data/pdtm/bin data/pdtm/xdg
+printf '{}\n' > data/pdtm/config.yaml
+XDG_CONFIG_HOME="$PWD/data/pdtm/xdg" pdtm -config "$PWD/data/pdtm/config.yaml" -bp "$PWD/data/pdtm/bin" -i subfinder,dnsx,naabu,httpx -duc -dc
+```
+
+導入後、次の設定を `config/local.toml` に追加する。各パスはプロジェクト内の絶対パスに置き換える。`work_dir` は観測時の一時設定・入力の作業領域で、終了時に今回分を片付ける。
 
 ```toml
 [tools]
-subfinder = "/path/to/subfinder"
-dnsx = "/path/to/dnsx"
-naabu = "/path/to/naabu"
-httpx = "/path/to/httpx"
+subfinder = "/absolute/path/open-edge/data/pdtm/bin/subfinder"
+dnsx = "/absolute/path/open-edge/data/pdtm/bin/dnsx"
+naabu = "/absolute/path/open-edge/data/pdtm/bin/naabu"
+httpx = "/absolute/path/open-edge/data/pdtm/bin/httpx"
 lock = "config/tools.lock.json"
-# provider_config = "/path/to/subfinder-provider.yaml"
+work_dir = "/absolute/path/open-edge/data/pdtm/work"
+# provider_config = "/absolute/path/open-edge/data/pdtm/bin/subfinder-provider.yaml"
 
 [limits]
 timeout = 10
 rate = 10
 concurrency = 2
 process_timeout = 600
+# 起点を優先して DNS・TCP・Web を確認するホスト数の上限
+max_hosts = 100
 ```
 
-各ツールの導入方法は公式資料を参照する。個別のリリース版を選んで導入し、次のコマンドでローカルバイナリのバージョン・SHA256・絶対パスを固定する。更新時は新しいロックファイル名を指定し、設定の `tools.lock` を切り替える。[subfinder](https://docs.projectdiscovery.io/opensource/subfinder/install)、[dnsx](https://docs.projectdiscovery.io/opensource/dnsx/install)、[naabu](https://docs.projectdiscovery.io/opensource/naabu/install)、[httpx](https://docs.projectdiscovery.io/opensource/httpx/install)
+pdtm の導入結果を `tools-lock` で固定し、バージョン・SHA256・絶対パスを記録する。日次実行では固定済みのバイナリを使う。更新時は同じ `-config`・`-bp` を指定した `pdtm -u subfinder,dnsx,naabu,httpx -duc -dc` を手動で実行し、新しいロックファイル名で検証結果を保存して `tools.lock` を切り替える。
 
 ```sh
 uv run python -m open_edge tools-lock --config config/local.toml --output config/tools.lock.json
 uv run python -m open_edge run --config config/local.toml --output data/live
 ```
 
-実行時はバイナリの SHA256 を照合する。ツール欠落・版の変更・異常終了は工程失敗として記録する。受動データ源の認証情報は subfinder の provider ファイルで管理し、Git 管理外に置く。
+`max_hosts` 超過時も列挙名を SQLite に保存し、選択された起点・配下名だけで DNS・TCP・Web を続ける。省略件数を工程結果に記録し、実行結果を部分欠測とする。上限は運用対象数に合わせて設定する。
 
-naabu は検証済みの公開 IP に対し、`tcp_ports` のみ CONNECT スキャンする。未出力の対象を Python の接続確認で補完して、検出あり・明示的拒否・欠測を分ける。HTTP と HTTPS は httpx で取得し、元の Host と SNI を指定する。HTTPS の証明書検証は省略する。外部転送先はレポートに記録する。
+版確認と観測時の子プロセスには専用の `XDG_CONFIG_HOME` を渡す。実行時はバイナリの SHA256 を照合する。ツール欠落・版の変更・異常終了は工程失敗として記録する。受動データ源の認証情報は subfinder の provider ファイルで管理し、Git 管理外に置く。
+
+naabu は検証済みの公開 IP に対し、`tcp_ports` のみ CONNECT スキャンする。未出力の対象を Python の接続確認で補完して、検出あり・明示的拒否・欠測を分ける。HTTP と HTTPS は httpx で取得し、元の Host と SNI を指定する。httpx の可変値引数は `-bp=4000 -strip=html` と明示して Host 指定の解釈を保つ。HTTPS の証明書検証は省略する。外部転送先はレポートに記録する。
 
 初期ルールはポート到達、Web 変化、残存 DNS 候補、新規公開候補を表示する。本番の違反条件は運用判断として保留されている。SSH の認証方式は不明として表示する。
 
