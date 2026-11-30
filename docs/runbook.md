@@ -1,0 +1,353 @@
+# 初めて使う人の設定と運用ガイド
+
+自社ドメインを設定し、公開状態を手動で確認してから、cron で日次または12時間ごとに観測する手順です。保存された結果の調べ方と Agent への依頼例も載せています。
+
+## 1. 実行環境を用意する
+
+必要なのは、定刻に稼働する Linux 環境、Python 3.11 以上、uv、ProjectDiscovery の pdtm、このリポジトリです。導入は [uv 公式手順](https://docs.astral.sh/uv/getting-started/installation/) と [pdtm 公式手順](https://github.com/projectdiscovery/pdtm) を参照してください。
+
+以下はリポジトリルートで実行します。`/srv/open-edge` と `/usr/local/bin/uv` は配置例です。実際の配置先と `command -v uv` の結果に置き換え、手動と cron を同じ OS アカウントで実行してください。
+
+```sh
+cd /srv/open-edge
+uv sync --python 3.11
+mkdir -p data/live data/pdtm/bin data/pdtm/xdg data/pdtm/work .cache/uv
+printf '{}\n' > data/pdtm/config.yaml
+XDG_CONFIG_HOME="$PWD/data/pdtm/xdg" pdtm -config "$PWD/data/pdtm/config.yaml" -bp "$PWD/data/pdtm/bin" -i subfinder,dnsx,naabu,httpx -duc -dc
+```
+
+この段階は環境準備とツールのダウンロードです。自社ドメインへの観測はまだ始まりません。subfinder が名前を列挙し、dnsx が DNS、naabu が TCP、httpx が Web を観測します。httpx は Python の同名パッケージではなく ProjectDiscovery のバイナリです。
+
+画面だけ試す場合は [README の合成データ実行](../README.md#合成データで実行する)を使えます。合成データの `data/demo/` と実観測の `data/live/` を混在させないでください。
+
+## 2. 自社ドメインと観測条件を設定する
+
+初回に設定例をコピーし、`config/local.toml` を編集します。既存ファイルがある場合はその内容を確認し、上書きしないでください。
+
+```sh
+cp -n config/example.toml config/local.toml
+```
+
+設定全体の例です。`your-company.example` は置換用なので、実際の自社ドメイン名に変更します。`https://` や URL パスは含めません。
+
+```toml
+domains = ["your-company.example"]
+tcp_ports = [22, 80, 443]
+web_ports = [80, 443]
+report_timezone = "Asia/Tokyo"
+llm_summary = false
+
+[tools]
+subfinder = "/srv/open-edge/data/pdtm/bin/subfinder"
+dnsx = "/srv/open-edge/data/pdtm/bin/dnsx"
+naabu = "/srv/open-edge/data/pdtm/bin/naabu"
+httpx = "/srv/open-edge/data/pdtm/bin/httpx"
+lock = "config/tools.lock.json"
+work_dir = "/srv/open-edge/data/pdtm/work"
+# provider_config = "/srv/open-edge/config/subfinder-provider.yaml"
+
+[limits]
+max_hosts = 100
+timeout = 10
+process_timeout = 600
+rate = 5
+concurrency = 2
+ip_interval_ms = 100
+```
+
+| 設定 | 決めること |
+|---|---|
+| `domains` | 起点ドメイン。複数指定可能。起点・列挙された配下名・過去に観測した配下名を対象とする |
+| `tcp_ports` | 接続を確認するポート。空配列で TCP と Web の観測を停止 |
+| `web_ports` | TCP 到達後にトップページを取得するポート。`tcp_ports` に含まれる80・443・8080・8443のみ指定可能。HTTP は80・8080、HTTPS は443・8443 |
+| `report_timezone` | 対象日と表示のタイムゾーン。cron の発火時刻は変更しない |
+| `max_hosts` | DNS・TCP・Web を確認するホスト数の上限。起点を優先し、超過分は省略・部分欠測として記録 |
+| `timeout` / `process_timeout` | 接続待ち秒数／外部コマンド1回の制限秒数。実行全体の期限ではない |
+| `rate` / `concurrency` | レートと並列数。対象への負荷と実測時間に合わせて調整 |
+| `ip_interval_ms` | 同じ IP への作業間隔の下限（ミリ秒） |
+| `llm_summary` | 任意の AI 補足説明。初回は無効で構わない |
+
+認証が必要な列挙元を使う場合は subfinder の provider ファイルを別途用意し、`provider_config` にパスを指定します。認証値をこの TOML に直接書かず、provider ファイルは Git 管理外かつ限定したアクセス権で保管してください。
+
+### 有効にするルールの扱い
+
+**現状はルール ID ごとの有効・無効を設定する機能はありません。** 観測が得られると組み込みルールが自動適用されます。`enabled_rules` 等の未対応項目を追加しないでください。
+
+| ルール | 表示内容 | 利用者が設定できる範囲 |
+|---|---|---|
+| `PORT-001` | TCP 到達結果。22番の到達から SSH 認証方式は断定しない | `tcp_ports` |
+| `WEB-001` | ページの初観測・内容変更 | `web_ports`。空配列で Web 観測を停止 |
+| `DNS-001` | CNAME と参照先の証拠に基づく残存候補 | 起点は `domains`。単独の無効化や違反昇格の閾値設定は未対応 |
+| `EXPOSURE-001` | 初めて観測した名前・到達ポート・ページ | 各観測結果へ自動適用 |
+
+観測を停止しても過去の所見は自動解消しません。これらは情報・確認候補を示すルールで、本番の違反条件は未設定です。`TEST-001` は合成入力専用です。ルールの追加・選択機能は開発作業として依頼してください。実装は `open_edge/rules.py`、判定の契約は [運用要件](requirements.md) にあります。
+
+## 3. 固定と初回実行
+
+まず設定したバイナリの版・SHA256・パスを記録します。ツール更新は手動で行い、新しいロックを検証して切り替えます。毎回ロックを作り直す必要はありません。
+
+```sh
+uv run --no-sync python -m open_edge tools-lock --config config/local.toml --output config/tools.lock.json
+```
+
+ドメイン・ポート・負荷設定を確認したら、次のコマンドで実観測を開始します。**起動する入口は `python -m open_edge run` です。専用の日次シェルスクリプトはありません。**
+
+```sh
+uv run --no-sync python -m open_edge run --config config/local.toml --output data/live
+```
+
+終了時に実行 ID、終了コード、実行別 HTML の場所が出力されます。初回はベースラインになります。2回目以降も同じ出力先を使って履歴を引き継ぎます。通常は `--date` を指定せず、実際の観測日を使ってください。
+
+## 4. 経過と結果を見る
+
+| 見たいもの | 確認先 |
+|---|---|
+| 実行中のエラー・終了結果 | 手動なら起動した端末、cron なら `data/cron.log` |
+| プロセスが動いているか | `pgrep -af 'python.*-m open_edge run'`。出力先も照合する |
+| 日別の一覧 | `data/live/reports/index.html` をブラウザで開く |
+| ある日の各実行 | `data/live/reports/days/YYYY-MM-DD.html` |
+| 観測・判定と証拠 | `data/live/reports/runs/<実行ID>.html` |
+| 管理者の受信箱 | `data/live/inbox/`。日次通知は `daily-YYYY-MM-DD.html` |
+| 詳細な履歴 | `data/live/history.sqlite3`。[SQLite スキーマ](database-schema.md) を読んでから参照 |
+
+進捗率や工程開始を逐次表示する画面・ログは未実装です。ログが無出力でも停止とは限りません。DB には列挙・DNS、TCP、Web の完了境界で保存されます。HTML は完了・回復時に生成するため、前回の結果を今回の経過と取り違えないよう観測時刻を確認してください。
+
+通知は端末内の HTML ファイルで、メール・チャット送信ではありません。12時間運用では日次通知を最新結果で更新しますが、その日の各実行は日別索引に残ります。朝夕の片方だけが未実行かを自動表示する機能はありません。
+
+| `run` の終了コード | 意味 | 確認すること |
+|---|---|---|
+| 0 | 正常完了 | 日次通知のリンクと観測時刻 |
+| 1 | 部分欠測 | 工程結果・上限超過・未観測範囲 |
+| 2 | 入力・実行・保存・表示の失敗 | ログの理由 |
+| 3 | 同じ出力先で先行実行中 | 先行プロセスとその結果 |
+
+## 5. cron に登録する
+
+手動実行ができてから、同じ利用者の crontab に登録します。次のコマンドで uv の場所、ホストの時刻、既存登録を確認してください。
+
+```sh
+command -v uv
+date '+%Z %z'
+crontab -l
+crontab -e
+```
+
+以下は **cron の実行環境が JST** の例です。UTC のホストなら09:17 JSTは00:17 UTC、21:17 JSTは12:17 UTCに読み替えます。`report_timezone` や実行コマンド内の `TZ` だけでは cron の発火時刻は変わりません。
+
+日次の場合：
+
+```cron
+17 9 * * * cd /srv/open-edge && UV_CACHE_DIR=/srv/open-edge/.cache/uv /usr/local/bin/uv run --no-sync python -m open_edge run --config config/local.toml --output data/live >> /srv/open-edge/data/cron.log 2>&1
+```
+
+12時間ごとの場合は、上の行を次の1行に置き換えます。両方を登録しないでください。
+
+```cron
+17 9,21 * * * cd /srv/open-edge && UV_CACHE_DIR=/srv/open-edge/.cache/uv /usr/local/bin/uv run --no-sync python -m open_edge run --config config/local.toml --output data/live >> /srv/open-edge/data/cron.log 2>&1
+```
+
+対話シェルの初期化ファイルを前提にせず、uv とツールが設定したパスから動くようにします。`data/` とキャッシュへの書き込み権限も事前に確認してください。登録後は予定時刻にログと新しい実行が増えたことを確認します。
+
+```sh
+tail -n 100 data/cron.log
+```
+
+ログは追記され続けるので、保持期間とローテーションを運用側で設定します。通常の cron は端末停止中の予定を埋め合わせません。未実行に気付いたら手動で現在の観測を行い、過去日付の結果として埋めないでください。次回時刻まで処理が終わらない場合は、対象数と負荷上限を見直します。
+
+## 6. 保存済みデータを調べるシナリオ
+
+以下は新たな外部観測を行わない調査です。DB 参照前に [SQLite スキーマ](database-schema.md) を読み、sqlite3 CLI を用意します。値の意味と旧形式の制約も同資料に従います。
+
+### 共通準備
+
+リポジトリルートから読み取り専用で開き、実行一覧から調べたい実行 ID を選びます。日付だけで選ぶと同日の再実行を混同するので、ID を指定してください。
+
+```sh
+sqlite3 -readonly data/live/history.sqlite3
+```
+
+sqlite3 の対話画面で以下を実行します。時刻は DB 保存時の UTC です。
+
+```sql
+.headers on
+.mode column
+SELECT id, day, started, ended, status
+FROM runs ORDER BY started DESC LIMIT 10;
+.parameter init
+.parameter set :run_id '調べたい実行ID'
+.parameter set :root '自社の起点ドメイン'
+```
+
+`調べたい実行ID` と `自社の起点ドメイン` は実際の値に置き換えます。以降の SQL はこの対話画面で実行し、終了時は `.quit` を入力します。0件だった場合は、ID・起点の指定と該当工程の成否を先に確認してください。
+
+### S1 今回列挙したホストと累積一覧を知る
+
+**目的:** 今回 subfinder が返した候補と、過去を含む登録済みホストを区別する。
+
+```sql
+SELECT host, observed_at,
+       json_extract(data, '$.evidence.sources') AS providers
+FROM observations
+WHERE run_id=:run_id AND root=:root AND kind='discovery'
+  AND json_extract(data, '$.source')='subfinder'
+ORDER BY host;
+
+SELECT host FROM hosts WHERE root=:root ORDER BY host;
+```
+
+**読み方:** 前者は今回の列挙結果、後者は累積一覧。列挙された名前だけでは DNS 解決・TCP 到達・現在の存在を保証しません。
+
+**Agent への依頼例:** 「保存済みデータだけで、実行 ID ○○ の起点ドメイン配下の列挙件数と取得元を教えて。累積件数とは分けて。」
+
+### S2 どのホストまで観測したかを確認する
+
+**目的:** 候補のうち DNS・TCP・Web の対象に選ばれた名前と、省略・未記録を区別する。
+
+```sql
+SELECT json_extract(data, '$.evidence.selected') AS selected,
+       count(*) AS hosts
+FROM observations
+WHERE run_id=:run_id AND root=:root AND kind='discovery'
+GROUP BY json_extract(data, '$.evidence.selected');
+
+SELECT d.host, json_extract(n.data, '$.evidence.public_ips') AS public_ips
+FROM observations d
+LEFT JOIN observations n
+ ON n.run_id=d.run_id AND n.root=d.root AND n.host=d.host AND n.kind='dns'
+WHERE d.run_id=:run_id AND d.root=:root AND d.kind='discovery'
+ AND json_extract(d.data, '$.evidence.selected')=1
+ORDER BY d.host;
+```
+
+**読み方:** `selected=1` は後続の観測対象、0は省略、NULLは旧履歴などで選定情報が未記録です。対象に選ばれていても DNS・TCP・Web の成功は保証しません。public_ips は接続対象の候補で、到達の証拠ではありません。
+
+**Agent への依頼例:** 「最新実行の対象数・省略数・選定不明数を教えて。上限超過と DNS 欠測も区別して。」
+
+### S3 到達したポートをホスト別に知る
+
+**目的:** 観測で接続成功が確認されたホスト・ポートを取り出す。
+
+```sql
+SELECT host, target AS port, observed_at,
+       json_extract(data, '$.evidence.checks') AS checks
+FROM observations
+WHERE run_id=:run_id AND root=:root AND kind='tcp'
+ AND json_extract(data, '$.result')='open'
+ORDER BY host, CAST(target AS INTEGER);
+```
+
+**読み方:** その時点の接続成功です。新しい履歴では成功だけを個別保存するため、行がないポートを閉鎖と判断できません。共有 IP への到達は個別サービスの所有・公開意図を確定せず、22番の到達も SSH の認証方式を示しません。
+
+**Agent への依頼例:** 「実行 ID ○○ で到達したポートをホスト別に一覧にして。非掲載ポートを閉鎖とは扱わないで。」
+
+### S4 Web の変更と残存 DNS の候補を確認する
+
+**目的:** 管理者が確認すべきページの変化と残存 CNAME 候補を探す。
+
+```sql
+SELECT json_extract(data, '$.rule') AS rule,
+       json_extract(data, '$.host') AS host,
+       json_extract(data, '$.target') AS target,
+       json_extract(data, '$.detail') AS detail,
+       json_extract(data, '$.evidence') AS evidence_ids,
+       json_extract(data, '$.data') AS details
+FROM evaluations
+WHERE run_id=:run_id AND json_extract(data, '$.root')=:root
+ AND (
+   (json_extract(data, '$.rule')='WEB-001'
+    AND json_extract(data, '$.data.changed')=1
+    AND json_extract(data, '$.verdict')!='unknown')
+   OR
+   (json_extract(data, '$.rule')='DNS-001'
+    AND json_extract(data, '$.verdict')='review')
+ )
+ORDER BY rule, host, target;
+```
+
+**読み方:** Web の初観測も変更として含まれます。証拠 ID を実行別 HTML で確認し、過去の証拠と比較してください。DNS 候補は乗っ取り可能性の確定ではありません。0件でも、その工程が欠測していないか確認します。
+
+**Agent への依頼例:** 「Web の初観測と変更、残存 DNS 候補を保存済み証拠付きで説明して。違反とは断定しないで。」
+
+### S5 部分失敗と進捗を切り分ける
+
+**目的:** 保存が完了した工程と、失敗・省略の理由を確認する。
+
+```sql
+SELECT name, status, json_extract(data, '$.reason') AS reason,
+       json_extract(data, '$.host_port_counts') AS tcp_counts
+FROM sources WHERE run_id=:run_id ORDER BY id;
+
+SELECT kind, count(*) AS observations
+FROM observations WHERE run_id=:run_id GROUP BY kind;
+```
+
+**読み方:** 工程記録と観測件数は実行全体の値です。起点が複数なら全起点分を含みます。実行中はまだ保存されていない工程もあるため、行がないことだけで失敗と判断しません。ツールが終了コード0でも対象の応答が揃わず部分欠測になる場合があります。
+
+**Agent への依頼例:** 「最新実行で保存済みなのはどの工程までか、失敗と上限による省略を分けて確認して。再実行や DB 変更はしないで。」
+
+### S6 当時の判定を再検証する
+
+**目的:** 保存された観測・過去状態・評価日から、当時の判定を再現できるか確認する。`<実行ID>` は実際の値に置き換えます。
+
+```sh
+uv run --no-sync python -m open_edge replay --output data/live --run-id <実行ID>
+```
+
+**読み方:** 同じルール版で `matches_saved: true` と終了コード0なら一致、不一致なら1、入力のない旧履歴やルール版相違等は2です。読み取り専用で、ネットワーク・LLM・通知・DB 更新は実行しません。
+
+**Agent への依頼例:** 「実行 ID ○○ を replay で検証して。不一致なら保存済み入力とルール版を調べ、理由を説明して。」
+
+### 将来 skill にする際の単位
+
+S1〜S6 はそれぞれ独立した候補です。繰り返し利用して有効性を確認したものから、目的、必要入力（出力先・実行 ID・起点）、読み取り専用の制約、出力形式、0件・旧形式・欠測時の扱い、合成データでの検証例をセットで切り出します。現時点では skill の作成・インストールは行っていません。
+
+## 7. 失敗したときの最小手順
+
+| 状況 | 対応 |
+|---|---|
+| 起動記録がない | crontab、cron の稼働状況、時刻、絶対パス、権限を確認。修正後に初回と同じ run コマンドを実行 |
+| 観測が部分失敗・中断 | ログと S5 で原因確認。解消後に同じ run コマンドで全体を再観測。新しい ID になり元の履歴は残る |
+| 上限超過による欠測 | max_hosts と対象数を確認。同じ設定での再試行だけでは解消しない |
+| HTML・未配送通知の失敗 | 下記 report で保存済み結果を再出力 |
+| 重複起動 | 先行処理の終了を待つ。.lock を削除して解除しない |
+| DB エラー・容量不足 | crontab の該当行を一時的に無効化し、実行中プロセスも確認。DB と付随ファイルを保全して調査 |
+
+HTML と未配送通知は、既存 DB を確認してから復旧します。
+
+```sh
+test -f data/live/history.sqlite3 && uv run --no-sync python -m open_edge report --output data/live --through "$(TZ=Asia/Tokyo date +%F)"
+```
+
+report はネットワークや LLM を呼ばず、HTML を再生成して未配送通知を処理します。DB の回復・出力・配送状態は更新します。配送済み通知を手で削除した場合は通常再生成されないため、受信箱もバックアップ対象にしてください。
+
+現行 CLI に途中工程だけの再開や自動リトライはありません。DB の復元が必要ならスキーマ資料を確認し、変更前に整合したバックアップを取得します。空 DB での初期化は復旧の代用になりません。
+
+## 8. Agent と AI 補足説明を使い分ける
+
+### 対話する開発・運用 Agent
+
+Agent には設定確認、S1〜S6 の調査、結果の説明、改善作業を依頼できます。「この PJ の保存済みデータだけ」「読み取り専用」「外部アクセスなし」と指定すると、現在の公開情報を取り直す依頼との違いが明確になります。
+
+設定確認の例は「config/local.toml が自社ドメインと80・443番だけを観測する設定か確認して。実行しないで」。機能追加なら「ルール ID ごとに有効・無効を設定できる機能を設計して」のように依頼します。
+
+Agent が DB を扱う前にはスキーマ資料を読みます。新しい観測・設定変更・DB 変更を依頼するときは対象と目的を指定してください。パスワード試行と脆弱性の悪用は行いません。共有するログ・設定からはユーザー名・個人の絶対パス・認証情報を除いてください。
+
+### CLI による任意の AI 補足説明
+
+こちらは CLI がローカル Ollama を呼ぶ機能で、対話する Agent とは別です。モデルを用意して Ollama を起動し、config/local.toml の既存の `llm_summary` を `true` に変更して次を追記します。
+
+```toml
+[summary]
+model = "your-local-model"
+endpoint = "http://127.0.0.1:11434/api/chat"
+max_calls_per_run = 5
+```
+
+モデル名を実際のものへ置き換えます。観測・固定判定・差分・欠測への説明が実行別 HTML の「AI の補足説明」に表示されます。LLM は違反確定、探索先変更、シェル実行、通知判断を行いません。停止・予算超過でも固定判定は続きます。利用しない場合は false のままで基本機能を使えます。
+
+## 関連資料
+
+- [README](../README.md)：導入、合成データ、ツール更新。
+- [運用要件](requirements.md)：観測対象、判定、通知、禁止事項。
+- [SQLite スキーマ](database-schema.md)：保存済み証拠を調べるときの入口。
+- [実装計画](implementation.md)：実装済み範囲と検証状況。
