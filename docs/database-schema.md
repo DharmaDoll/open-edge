@@ -63,6 +63,11 @@ JSON は TEXT 列に保存する。キーの意味は保存先で異なる。
 
 ## 実行ごとに確定した対象
 
+列挙後の件数ゲートで停止した場合は、DNS前に候補のみ保存する。全候補の
+`evidence.selected=false` とし、`sources.name=discovery_gate` に `code`
+（`candidate_limit` または `discovery_incomplete`）、`candidate_count`、`threshold`、理由を保存する。
+candidate_countは起点・履歴・列挙を統合したユニークホスト数。件数超過はpartial、CLI終了コード4。
+
 実観測では列挙と DNS が終わると、CLI は両工程の記録と観測を同一トランザクションで保存し、コミット後に TCP 工程を開始する。日付は `runs.day`、同日の実行の区別には `run_id` を使う。対象上限で省いた候補も discovery 行として残し、選定した名前には `evidence.selected=true` を記録する。DNS 欠測や公開 IP がゼロのホストも選定一覧に含む。DNS 行の `evidence.public_ips` は接続可能範囲として選別したアドレス、`excluded_addresses` は除外した値。到達性の判断には後続の TCP 観測を使う。
 
 ```sql

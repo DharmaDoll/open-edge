@@ -150,6 +150,20 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
         for observation in observations:
             observation.validate(config)
         hosts = {(o.root, o.host) for o in observations}
+        threshold = config.limits.get('discovery_stop_threshold', 1000)
+        candidate_count = len({host for _, host in hosts})
+        discovery_failed = any(r['status'] in ('failed', 'partial') for r in runner.records)
+        if discovery_failed or candidate_count > threshold:
+            for observation in observations:
+                observation.evidence['selected'] = False
+            runner.records.append({
+                'name': 'discovery_gate', 'status': 'partial',
+                'reason': 'discovery incomplete' if discovery_failed else 'candidate threshold exceeded; DNS/TCP/Web not started',
+                'code': 'discovery_incomplete' if discovery_failed else 'candidate_limit',
+                'candidate_count': candidate_count, 'threshold': threshold,
+            })
+            yield observations, runner.records
+            return
         host_limit = config.limits.get('max_hosts')
         if host_limit is not None:
             roots = {(root, root) for root in config.domains}

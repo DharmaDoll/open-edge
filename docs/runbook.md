@@ -1,5 +1,17 @@
 # 初めて使う人の設定と運用ガイド
 
+定期実行の拡張計画と進捗は [バッチ実装計画](batch-plan.md) を参照してください。
+バッチ入口として `sh scripts/run_batch.sh config/local.toml data/live` を利用できます。
+ログは `data/live/logs/batch-*.log`。cronではuvの絶対パスを `OPEN_EDGE_UV` で指定します。
+例（JST、日次）: `17 9 * * * OPEN_EDGE_UV=/usr/local/bin/uv /bin/sh /srv/open-edge/scripts/run_batch.sh`
+12時間ごとなら時欄を `9,21` にします。旧run直接起動との重複登録は避けてください。
+
+列挙・起点・過去対象を統合したユニークホスト数が既定1,000件を超えると、候補とHTMLを保存し、
+DNS/TCP/Webを開始せず終了コード4で停止します。`[limits] discovery_stop_threshold = 1000`
+で変更できます。`max_hosts`による切り捨てより先に判定します。列挙失敗時も後続観測を停止します。
+上限内の全候補を検査する本番設定では `max_hosts` を省略してください。
+確認後の当面の回復は、設定を明示変更して通常のrunで再観測します。工程再開はまだ未実装です。
+
 自社ドメインを設定し、公開状態を手動で確認してから、cron で日次または12時間ごとに観測する手順です。保存された結果の調べ方と Agent への依頼例も載せています。
 
 ## 1. 実行環境を用意する
@@ -90,7 +102,7 @@ ip_interval_ms = 100
 uv run --no-sync python -m open_edge tools-lock --config config/local.toml --output config/tools.lock.json
 ```
 
-ドメイン・ポート・負荷設定を確認したら、次のコマンドで実観測を開始します。**起動する入口は `python -m open_edge run` です。専用の日次シェルスクリプトはありません。**
+ドメイン・ポート・負荷設定を確認したら、次のコマンドで実観測を開始します。CLIの入口は `python -m open_edge run`、ログを残す定期実行用入口は冒頭の `scripts/run_batch.sh` です。
 
 ```sh
 uv run --no-sync python -m open_edge run --config config/local.toml --output data/live

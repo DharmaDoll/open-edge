@@ -163,8 +163,10 @@ class CollectorTests(unittest.TestCase):
                 return super().run(tool,names,args)
         obs,sources = collect(self.config,[('example.test','historical.example.test')],FailedRunner,lambda *_: self.fail('failed scan must remain missing'))
         self.assertIn('historical.example.test',{o.host for o in obs})
-        self.assertTrue(all(o.result=='missing' for o in obs if o.kind=='tcp'))
-        self.assertEqual([s['name'] for s in sources if s['status']=='failed'], ['subfinder'] + ['naabu'] * len(self.config.tcp_ports))
+        self.assertTrue(all(o.kind == 'discovery' for o in obs))
+        self.assertEqual(FailedRunner.instances[-1].calls, [])
+        self.assertEqual([s['name'] for s in sources if s['status']=='failed'], ['subfinder'])
+        self.assertEqual(sources[-1]['code'], 'discovery_incomplete')
 
     def test_dns_unknown_does_not_add_day(self):
         from dataclasses import asdict
