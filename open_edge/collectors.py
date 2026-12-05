@@ -135,7 +135,7 @@ class ToolRunner:
             return None
 
 
-def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check, adapters=None):
+def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp_check, adapters=None, *, targets=None, origin=None):
     adapters = adapters or Adapters()
     work_dir = config.tools.get('work_dir')
     if work_dir:
@@ -146,7 +146,13 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
         except (OSError, ValueError) as error:
             yield [], [{'name': 'tools', 'status': 'failed', 'reason': type(error).__name__ + ': tools lock unavailable'}]
             return
-        observations = adapters.discover(runner, config.domains, known_hosts)
+        if targets is None:
+            observations = adapters.discover(runner, config.domains, known_hosts)
+        else:
+            from .model import Observation, utc_now
+            observations = [Observation(root, host, 'discovery', host, 'found', utc_now(), 'saved-selection', {})
+                            for root, host in sorted(targets)]
+            runner.records.append({'name': 'selection', 'status': 'success', 'source_run': origin})
         for observation in observations:
             observation.validate(config)
         hosts = {(o.root, o.host) for o in observations}
@@ -166,7 +172,7 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
             return
         host_limit = config.limits.get('max_hosts')
         if host_limit is not None:
-            roots = {(root, root) for root in config.domains}
+            roots = {(root, root) for root in config.domains} & hosts
             ordered = sorted(roots) + sorted(hosts - roots)
             omitted = ordered[host_limit:]
             hosts = set(ordered[:host_limit])
@@ -182,6 +188,9 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
             observation.evidence.update(public_ips=list(accepted), excluded_addresses=list(rejected))
         boundary = len(runner.records)
         yield observations + dns, runner.records[:boundary]
+        enabled = set(config.rules.get('enabled', []))
+        if targets is not None and 'enabled' in config.rules and not enabled.intersection({'PORT-001', 'WEB-001', 'EXPOSURE-001'}):
+            return
 
         runner.schedule = Schedule(config)
         runner.schedule.configure(addresses, config.domains)
@@ -190,6 +199,8 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
             observation.validate(config)
         before_web = len(runner.records)
         yield tcp, runner.records[boundary:before_web]
+        if targets is not None and 'enabled' in config.rules and not enabled.intersection({'WEB-001', 'EXPOSURE-001'}):
+            return
         web = adapters.observe(runner, tcp)
         for observation in web:
             observation.validate(config)

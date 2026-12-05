@@ -43,6 +43,9 @@ erDiagram
 
 ## JSON の読み方
 
+判定入力の `enabled_rules` はその実行の有効ルール一覧。未記録またはnullは従来の全ルール。
+対象限定の再観測では sources の selection 行に source_run（元実行ID）を記録する。
+
 JSON は TEXT 列に保存する。キーの意味は保存先で異なる。
 
 | 列 | 主な内容 |

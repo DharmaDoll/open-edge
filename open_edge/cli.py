@@ -10,6 +10,7 @@ from .model import Config, load_fixture
 from .report import publish
 from .rules import evaluate
 from .store import Store, execution_lock
+from .replay import first_discoveries, reassess
 
 
 def compact_tcp(batch, records):
@@ -31,7 +32,7 @@ def compact_tcp(batch, records):
             [r for r in records if r['name'] != 'naabu'] + [coverage])
 
 
-def execute(config, output, day, fixture=None, collector=None):
+def execute(config, output, day, fixture=None, collector=None, new_from=None):
     output = Path(output).resolve()
     with execution_lock(output):
         store = Store(output / 'history.sqlite3')
@@ -40,6 +41,11 @@ def execute(config, output, day, fixture=None, collector=None):
             publish(store, output, day)
             # Reject invalid fixture data before starting an observation run.
             prepared = load_fixture(fixture, config) if fixture else None
+            targets = None
+            if new_from:
+                targets = {(r,h) for r,h in first_discoveries(store.db, new_from) if r in config.domains}
+                if not targets:
+                    raise ValueError('指定実行に設定範囲内の新規ホストがありません')
             run_id = store.start(day, config)
             try:
                 if prepared is not None:
@@ -48,7 +54,10 @@ def execute(config, output, day, fixture=None, collector=None):
                     stages = [collector(config, store.known_hosts(config.domains))]
                 else:
                     from .collectors import collect_stages
-                    stages = collect_stages(config, store.known_hosts(config.domains))
+                    if targets is None:
+                        stages = collect_stages(config, store.known_hosts(config.domains))
+                    else:
+                        stages = collect_stages(config, [], targets=targets, origin=new_from)
                 observations, sources = [], []
                 had_observations = False
                 for batch, records in stages:
@@ -64,8 +73,11 @@ def execute(config, output, day, fixture=None, collector=None):
                     if prior['rule'] != 'PORT-001'
                     or (prior['root'], prior['host'], prior['target']) in detected_ports
                 }
-                store.save_evaluation_input(run_id, observations, previous, day)
-                evaluations = evaluate(observations, previous, day)
+                if targets is not None:
+                    previous = {k:v for k,v in previous.items() if (v['root'],v['host']) in targets}
+                enabled = config.rules.get('enabled')
+                store.save_evaluation_input(run_id, observations, previous, day, enabled)
+                evaluations = evaluate(observations, previous, day, enabled)
                 missing = any(o.result in ('missing', 'unknown') for o in observations)
                 failed_sources = any(s['status'] in ('partial', 'failed') for s in sources)
                 status = 'partial' if missing or failed_sources else 'success'
@@ -93,6 +105,13 @@ def main(argv=None):
     run = sub.add_parser('run')
     run.add_argument('--config', required=True, type=Path)
     run.add_argument('--output', required=True, type=Path)
+    run.add_argument('--new-from', metavar='RUN_ID')
+    run.add_argument('--rule', action='append')
+    assess = sub.add_parser('reassess')
+    assess.add_argument('--output', required=True, type=Path)
+    assess.add_argument('--run-id', required=True)
+    assess.add_argument('--rule', action='append', required=True)
+    assess.add_argument('--new-only', action='store_true')
     run.add_argument('--date', type=date.fromisoformat)
     run.add_argument('--fixture', type=Path)
     report = sub.add_parser('report', help='履歴から HTML と未配送通知を再生成')
@@ -111,6 +130,9 @@ def main(argv=None):
             result = replay_run(args.output / 'history.sqlite3', args.run_id)
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
             return 0 if result['matches_saved'] else 1
+        if args.command == 'reassess':
+            print(json.dumps(reassess(args.output / 'history.sqlite3', args.run_id, args.rule, args.new_only), ensure_ascii=False))
+            return 0
         if args.command == 'tools-lock':
             from .collectors import lock_tools
             lock_tools(Config.load(args.config), args.output)
@@ -129,7 +151,12 @@ def main(argv=None):
             return 0
         config = Config.load(args.config)
         day = args.date or datetime.now(ZoneInfo(config.report_timezone)).date()
-        code, run_id = execute(config, args.output, day.isoformat(), args.fixture)
+        if args.rule:
+            from .rules import validate_rules
+            config.rules = {'enabled': validate_rules(args.rule)}
+        if args.new_from and args.fixture:
+            raise ValueError('--new-from and --fixture cannot be combined')
+        code, run_id = execute(config, args.output, day.isoformat(), args.fixture, new_from=args.new_from)
         print(json.dumps({'run_id': run_id, 'status_code': code, 'report': str(args.output.resolve() / 'reports/runs' / (run_id + '.html'))}))
         return code
     except BlockingIOError:

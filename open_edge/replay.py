@@ -7,6 +7,34 @@ from .model import Observation
 from .rules import VERSION, evaluate
 
 
+def first_discoveries(db, run_id):
+    return {tuple(row) for row in db.execute("""
+        SELECT DISTINCT d.root,d.host FROM observations d JOIN runs r ON r.id=d.run_id
+        WHERE r.id=? AND r.finalized=1 AND d.kind='discovery'
+        AND json_extract(d.data,'$.source')='subfinder'
+        AND NOT EXISTS (SELECT 1 FROM observations old JOIN runs p ON p.id=old.run_id
+          WHERE p.rowid<r.rowid AND old.root=d.root AND old.host=d.host AND old.kind='discovery')
+    """, (run_id,))}
+
+
+def reassess(database, run_id, rules, new_only):
+    from .rules import validate_rules
+    validate_rules(rules)
+    db = sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)
+    try:
+        row = db.execute('SELECT data FROM evaluation_inputs WHERE run_id=?', (run_id,)).fetchone()
+        if not row:
+            raise ValueError('指定実行に保存済み判定入力がありません')
+        data = json.loads(row[0])
+        targets = first_discoveries(db, run_id) if new_only else None
+        obs = [Observation(**o) for o in data['observations'] if targets is None or (o['root'], o['host']) in targets]
+        prior = {k:v for k,v in data['previous'].items() if targets is None or (v['root'],v['host']) in targets}
+        evaluations = evaluate(obs, prior, data['day'], rules)
+        return {'run_id': run_id, 'rule_version': VERSION, 'rules': rules, 'evaluations': [asdict(e) for e in evaluations]}
+    finally:
+        db.close()
+
+
 def replay_run(database, run_id):
     db = sqlite3.connect(Path(database).resolve().as_uri() + '?mode=ro', uri=True)
     try:
@@ -18,7 +46,7 @@ def replay_run(database, run_id):
         if payload['rule_version'] != VERSION:
             raise ValueError('replay: rule version mismatch; use the recorded code version')
         observations = [Observation(**item) for item in payload['observations']]
-        evaluations = evaluate(observations, payload['previous'], payload['day'])
+        evaluations = evaluate(observations, payload['previous'], payload['day'], payload.get('enabled_rules'))
         actual = {e.key: asdict(e) for e in evaluations}
         saved = {}
         for key, data in db.execute('SELECT key,data FROM evaluations WHERE run_id=?', (run_id,)):

@@ -92,6 +92,7 @@ class Config:
     web_ports: list[int] = field(default_factory=list)
     report_timezone: str = 'Asia/Tokyo'
     llm_summary: bool = False
+    rules: dict = field(default_factory=dict, kw_only=True)
     tools: dict = field(default_factory=dict)
     limits: dict = field(default_factory=lambda: {'timeout': 10, 'rate': 10, 'concurrency': 10, 'process_timeout': 600, 'ip_interval_ms': 100})
     summary: dict = field(default_factory=dict)
@@ -101,6 +102,11 @@ class Config:
         with open(path, 'rb') as stream:
             data = tomllib.load(stream)
         config = cls(**data)
+        from .rules import validate_rules
+        if not isinstance(config.rules, dict) or set(config.rules) - {'enabled'}:
+            raise ValueError('rules: expected enabled')
+        if 'enabled' in config.rules:
+            validate_rules(config.rules['enabled'])
         if not isinstance(config.domains, list) or not config.domains:
             raise ValueError('domains: at least one root required')
         config.domains = sorted(set(hostname(name) for name in config.domains))

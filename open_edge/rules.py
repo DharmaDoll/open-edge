@@ -80,7 +80,13 @@ RULE_CONTRACTS = {
 }
 
 
-def evaluate(observations, previous, day):
+def validate_rules(ids):
+    if not isinstance(ids, list) or any(not isinstance(i, str) or i not in RULE_CONTRACTS or i == 'TEST-001' for i in ids):
+        raise ValueError('rules.enabled: expected production rule IDs')
+    return ids
+
+
+def evaluate(observations, previous, day, enabled=None):
     results = {}
     for o in observations:
         for rule in RULES.values():
@@ -102,7 +108,7 @@ def evaluate(observations, previous, day):
     for key, prior in previous.items():
         if key not in results and prior['rule'] != 'EXPOSURE-001':
             results[key] = Evaluation(prior['rule'], prior['root'], prior['host'], prior['target'], 'unknown', '今回の証拠が欠測')
-    return list(results.values())
+    return [e for e in results.values() if enabled is None or e.rule in enabled]
 
 
 def transition(previous_state, verdict, baseline):
