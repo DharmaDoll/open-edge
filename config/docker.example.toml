@@ -1,0 +1,6 @@
+domains = ["your-company.example"]
+tcp_ports = [80, 443]
+web_ports = [80, 443]
+
+[tools]
+lock = "/app/config/tools.lock.json"

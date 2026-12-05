@@ -6,6 +6,40 @@
 
 ## 合成データで実行する
 
+Docker EngineとCompose v2があるLinux環境では、リポジトリ直下で以下を実行すると、
+Pythonと観測ツールを含むイメージをビルドして合成デモを試せます。初版はlinux/amd64用です。
+
+```sh
+mkdir -p data
+export OPEN_EDGE_UID=$(id -u) OPEN_EDGE_GID=$(id -g)
+docker compose build demo
+docker compose run --rm demo
+```
+
+`data/demo/reports/index.html` をブラウザで開きます。SQLiteとHTMLはコンテナ終了後もホスト側に残ります。
+デモはネットワークを無効にして実行します。自社環境の観測には以下のDocker用設定を使います。
+
+```sh
+cp -n config/docker.example.toml config/local.toml
+# config/local.toml の domains を自社ドメインに変更してから実行
+docker compose run --rm observe
+```
+
+設定ファイルは読み取り専用でマウントします。観測結果は `data/live/reports/index.html` から確認できます。
+既存のlocal.tomlを使う場合、ツールのlockにはコンテナ内の `/app/config/tools.lock.json` を指定します。
+cronでは同じユーザーでリポジトリに移動して `docker compose run --rm -T observe` を実行します。
+UID/GIDが既定の1000と異なる場合はcronにも上記の環境変数を設定してください。
+配布イメージを使う場合は `OPEN_EDGE_IMAGE=ghcr.io/dharmadoll/open-edge:<公開済みタグ>` を
+exportし、ビルドの代わりに `docker compose pull demo` を実行します。
+
+メンテナーがGitHub Releaseを公開すると、Actionsの **Publish container image** が
+linux/amd64イメージをビルドし、合成デモのHTML・DBを確認してからリリースタグでGHCRへpushします。
+手動公開はActions画面で同じワークフローを選び、masterから **Run workflow** を実行します。
+手動時のタグは `sha-<コミットの完全なSHA>` です。公開ジョブはGitHub発行の短期トークンを使用します。
+初回配布時にはGitHub Packages側のVisibilityをPublicに設定し、匿名でpullできることを確認してください。
+
+### Pythonとuvで試す場合
+
 Python 3.11以上とuvを用意し、リポジトリ直下で次の2回を順に実行します。付属データを使うので、自社ドメインや外部の観測ツールは不要です。
 
 ```sh

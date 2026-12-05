@@ -1,0 +1,42 @@
+name: Publish container image
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.event_name == 'release' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Select image tag
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tag="${RELEASE_TAG:-sha-$GITHUB_SHA}"
+          [[ "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]
+          echo "OPEN_EDGE_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:$tag" >> "$GITHUB_ENV"
+      - name: Build and verify offline demo
+        run: |
+          mkdir -p data
+          export OPEN_EDGE_UID="$(id -u)" OPEN_EDGE_GID="$(id -g)"
+          docker compose build demo
+          docker compose run --pull never --rm demo
+          test -s data/demo/reports/index.html
+          test -s data/demo/history.sqlite3
+      - name: Publish verified image
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$OPEN_EDGE_IMAGE"
+          echo "Published \`$OPEN_EDGE_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"

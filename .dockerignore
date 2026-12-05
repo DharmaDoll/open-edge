@@ -1,0 +1,10 @@
+**
+!open_edge/
+!open_edge/*.py
+!open_edge/adapters/
+!open_edge/adapters/*.py
+!fixtures/
+!fixtures/*.toml
+!fixtures/*.json
+!config/
+!config/docker.example.toml
