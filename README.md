@@ -4,10 +4,16 @@
 
 自社環境への導入、cron登録、障害時の復旧手順は[設定と運用ガイド](docs/runbook.md)にまとめています。
 
-## 合成データで実行する
+Mac＋OrbStackを含むDocker環境で、公開イメージの取得から定期実行、コンテナ内のDB確認まで進めるには「[Docker Composeで運用する](docs/runbook.md#docker-composeで運用する)」を参照してください。
+
+<a id="合成データで実行する"></a>
+
+## サンプルデータでレポートを試す
+
+デモには、架空のドメインで何が見つかったかを記録したサンプルデータが付属しています。自社ドメインを設定せずに、レポートの表示を確認できます。
 
 Docker EngineとCompose v2があるLinux環境では、リポジトリ直下で以下を実行すると、
-Pythonと観測ツールを含むイメージをビルドして合成デモを試せます。初版はlinux/amd64用です。
+Pythonと観測ツールを含むイメージをビルドしてデモを試せます。初版はlinux/amd64用です。
 
 ```sh
 mkdir -p data
@@ -33,7 +39,7 @@ UID/GIDが既定の1000と異なる場合はcronにも上記の環境変数を�
 exportし、ビルドの代わりに `docker compose pull demo` を実行します。
 
 メンテナーがGitHub Releaseを公開すると、Actionsの **Publish container image** が
-linux/amd64イメージをビルドし、合成デモのHTML・DBを確認してからリリースタグでGHCRへpushします。
+linux/amd64イメージをビルドし、デモのHTML・DBを確認してからリリースタグでGHCRへpushします。
 手動公開はActions画面で同じワークフローを選び、masterから **Run workflow** を実行します。
 手動時のタグは `sha-<コミットの完全なSHA>` です。公開ジョブはGitHub発行の短期トークンを使用します。
 初回配布時にはGitHub Packages側のVisibilityをPublicに設定し、匿名でpullできることを確認してください。

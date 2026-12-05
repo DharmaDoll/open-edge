@@ -1,5 +1,77 @@
 # 初めて使う人の設定と運用ガイド
 
+## Docker Composeで運用する
+
+Docker環境では、この節で初回設定から定期実行まで進められます。以下はリポジトリ直下で実行します。MacではOrbStackを起動してください。配布イメージはLinux/amd64用で、Apple SiliconではOrbStackのIntelエミュレーションを使います。
+
+### 初回設定と動作確認
+
+1. ホストに出力先を作り、リポジトリ直下の `.env` に次の3項目を設定します。Composeが毎回このファイルを読むので、手動実行とcronで同じイメージ・ユーザーを使えます。以下のUID・GIDは例です。**端末で `id -u` と `id -g` を実行し、その数値を記入**してください。
+
+   ```sh
+   mkdir -p data
+   id -u
+   id -g
+   ```
+
+   ```dotenv
+   OPEN_EDGE_IMAGE=ghcr.io/dharmadoll/open-edge:sha-bc8a71faf40c98142f41bed3093c21199d5800fe
+   OPEN_EDGE_UID=501
+   OPEN_EDGE_GID=20
+   ```
+
+2. 公開イメージを取得し、付属のサンプルでレポートを確認します。Macでは最後のコマンドでブラウザが開きます。
+
+   ```sh
+   docker compose pull demo
+   docker compose run --rm demo
+   open data/demo/reports/index.html
+   ```
+
+3. 自社向け設定を用意します。下記でコピーした `config/local.toml` を開き、`domains` を自社の起点ドメインに変更してください。既存設定がある場合は `[tools]` の `lock` が `/app/config/tools.lock.json` であることも確認します。
+
+   ```sh
+   cp -n config/docker.example.toml config/local.toml
+   ```
+
+4. `observe` は自社向け設定を使って1回観測するサービスです。初回の結果を確認し、次回以降も同じ場所から起動します。
+
+   ```sh
+   docker compose run --rm observe
+   open data/live/reports/index.html
+   ```
+
+### 定期実行とリトライ
+
+手動実行に成功したOSユーザーのcrontabに登録します。以下は毎日09:17の例です。作業ディレクトリとDockerのパスを実際の絶対パスに置換します（Dockerの場所は `command -v docker`）。12時間ごとなら時の欄を `9,21` にします。時刻はcronホストのタイムゾーンに従います。
+
+```cron
+17 9 * * * cd /srv/open-edge && /usr/local/bin/docker compose run --rm -T observe >> data/cron.log 2>&1
+```
+
+端末とDockerが稼働している間に実行できます。経過は `data/cron.log`、実行結果は `data/live/reports/index.html`、ローカル通知は `data/live/inbox/` で確認します。終了コード0は正常、1は部分欠測、2は失敗、3は先行実行中、4は候補数超過です。
+
+- 一時障害やスリープで実行できなかった場合は、原因解消後に同じ `docker compose run --rm observe` で再観測します。新しい実行IDで保存され、前回の結果も残ります。
+- コード3なら先行実行の終了を待ちます。コード4なら実行別HTMLで候補数と範囲を確認し、必要に応じて設定を見直します。
+- HTMLや未配送通知の復旧は `docker compose run --rm observe report --output /data/live` で行えます。保存済みの観測を使います。
+
+### コンテナへの入り方とDBの永続化
+
+`--rm` は終了したコンテナを削除します。コンテナ内の `/data` はホストの `./data` に接続されているので、SQLite、HTML、通知はそのまま残ります。設定ファイルはホストの `config/local.toml` を読み取り専用でマウントしています。
+
+実行後に中身を調べるには、同じ設定とデータをマウントしたシェルを起動します。次のDB照会は読み取り専用です。
+
+```sh
+docker compose run --rm --entrypoint sh observe
+# ここからコンテナ内
+python -c "import sqlite3; db = sqlite3.connect('file:/data/live/history.sqlite3?mode=ro', uri=True); print(db.execute('SELECT id, status FROM runs ORDER BY started DESC LIMIT 1').fetchone())"
+exit
+```
+
+観測中のコンテナに入る場合は、別端末で `docker ps` を実行し、そのコンテナIDを指定して `docker exec -it <コンテナID> sh` を使います。ホストから直接見る場合は `sqlite3 -readonly data/live/history.sqlite3` です。デモのDBは `data/demo/history.sqlite3` にあります。[SQLiteスキーマと照会例](database-schema.md)
+
+## Pythonとuvで運用する
+
 定期実行の拡張計画と進捗は [バッチ実装計画](batch-plan.md) を参照してください。
 バッチ入口として `sh scripts/run_batch.sh config/local.toml data/live` を利用できます。
 ログは `data/live/logs/batch-*.log`。cronではuvの絶対パスを `OPEN_EDGE_UV` で指定します。
@@ -30,7 +102,7 @@ XDG_CONFIG_HOME="$PWD/data/pdtm/xdg" pdtm -config "$PWD/data/pdtm/config.yaml" -
 
 この段階は環境準備とツールのダウンロードです。自社ドメインへの観測はまだ始まりません。subfinder が名前を列挙し、dnsx が DNS、naabu が TCP、httpx が Web を観測します。httpx は Python の同名パッケージではなく ProjectDiscovery のバイナリです。
 
-画面だけ試す場合は [README の合成データ実行](../README.md#合成データで実行する)を使えます。合成データの `data/demo/` と実観測の `data/live/` を混在させないでください。
+レポートの表示を確認するには、READMEの「[サンプルデータでレポートを試す](../README.md#サンプルデータでレポートを試す)」を参照してください。デモの出力先は `data/demo/`、自社ドメインの観測結果の保存先は `data/live/` です。
 
 ## 2. 自社ドメインと観測条件を設定する
 
@@ -402,7 +474,7 @@ max_calls_per_run = 5
 
 ## 関連資料
 
-- [README](../README.md)：導入、合成データ、ツール更新。
+- [README](../README.md)：導入、サンプルデータを使ったデモ、ツール更新。
 - [運用要件](requirements.md)：観測対象、判定、通知、禁止事項。
 - [SQLite スキーマ](database-schema.md)：保存済み証拠を調べるときの入口。
 - [実装計画](implementation.md)：実装済み範囲と検証状況。
