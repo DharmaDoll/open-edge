@@ -93,9 +93,9 @@ class Store:
                 o.id = cursor.lastrowid
                 self.db.execute('UPDATE observations SET data=? WHERE id=?', (json.dumps(asdict(o)), o.id))
 
-    def save_evaluation_input(self, run_id, observations, previous, day, enabled=None):
+    def save_evaluation_input(self, run_id, observations, previous, day, enabled=None, profiles=()):
         # Exact inputs, independent of subsequently added runs and observations.
-        payload = {'rule_version': VERSION, 'day': day,
+        payload = {'rule_version': VERSION, 'day': day, 'takeover_profiles': profiles,
                    'observations': [asdict(o) for o in observations], 'previous': previous, 'enabled_rules': enabled}
         with self.db:
             self.db.execute('INSERT INTO evaluation_inputs VALUES(?,?)',
@@ -106,7 +106,7 @@ class Store:
         rows = self.db.execute('SELECT e.data FROM evaluations e JOIN runs r ON r.id=e.run_id WHERE r.finalized=1 ORDER BY r.rowid')
         for row in rows:
             item = json.loads(row['data'])
-            if item['root'] in roots and item['verdict'] != 'unknown':
+            if item['root'] in roots and (item['verdict'] != 'unknown' or item['rule'] == 'TAKEOVER-001'):
                 key = json.dumps([item['rule'], item['root'], item['host'], item['target']], ensure_ascii=False)
                 previous[key] = item
         return previous

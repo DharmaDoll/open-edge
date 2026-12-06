@@ -43,6 +43,7 @@ def render_run(store, output, run):
     body += '<p><a href="../days/' + run['day'] + '.html">日別索引</a></p>'
     evaluations = [json.loads(row['data']) for row in store.db.execute('SELECT data FROM evaluations WHERE run_id=?', (run['id'],))]
     sections = [('違反', lambda e: e.get('state') == 'active'), ('Web の変化', lambda e: e['rule'] == 'WEB-001'), ('ホスト別ポート', lambda e: e['rule'] == 'PORT-001'), ('公開・DNS の確認候補', lambda e: e['rule'] in ('DNS-001', 'EXPOSURE-001')), ('未観測範囲', lambda e: e['verdict'] == 'unknown')]
+    sections.insert(-1, ('サービス設定不在の確認候補', lambda e: e['rule'] == 'TAKEOVER-001' and e['verdict'] == 'review'))
     for title, predicate in sections:
         body += '<h2>' + title + '</h2><table><tr><th>ホスト・対象</th><th>判定</th><th>証拠</th></tr>'
         for e in filter(predicate, evaluations):

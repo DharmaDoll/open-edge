@@ -175,6 +175,23 @@ ip_interval_ms = 100
 
 ### 有効にするルールの扱い
 
+`TAKEOVER-001` は同じ実行のCNAMEとトップページの応答を照合します。利用サービスが
+設定不在時に返すことを管理者が確認した条件を、設定ファイルのトップレベルに追加します。
+以下は架空のサービスの例です。ルールを明示選択している場合は `rules.enabled` にも追加します。
+
+```toml
+[[takeover_profiles]]
+suffix = "hosting.example"
+status = 404
+title = "Hosting configuration"
+message = "No site configured for this hostname"
+```
+
+参照先のDNSラベル境界、ステータス、タイトル完全一致、本文抜粋の部分一致を要求します。
+プロファイル未設定ではHTTP候補を検出しません。初回も確認候補とし、同じURL・参照先・条件の
+有効な過去判定があれば、通常応答からの変化と観測日数を表示します。欠測日は数えません。
+権利取得の可否は判定しません。参照先NXDOMAINの履歴は別途 DNS-001 を確認してください。
+
 日次の判定対象は `config/local.toml` で指定できます。省略時は全ルール、空配列は観測のみです。
 
 ```toml

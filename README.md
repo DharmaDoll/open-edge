@@ -73,6 +73,7 @@ sh scripts/run_batch.sh config/local.toml data/live
 |---|---|
 | `EXPOSURE-001` | 初めて観測した名前、到達ポート、Webページ |
 | `DNS-001` | CNAMEと参照先の応答から見た残存DNSの候補 |
+| `TAKEOVER-001` | 自社で設定したサービスのCNAMEと設定不在時のHTTP応答を照合し、確認候補と過去の観測日を表示 |
 | `PORT-001` | 設定したTCPポートへの到達。欠測は閉鎖と区別する |
 | `WEB-001` | トップページの初観測と、タイトル・表示本文の抜粋に基づく変更 |
 

@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import json
 from .model import fingerprint
 
-VERSION = '2'
+VERSION = '3'
 
 
 @dataclass
@@ -65,7 +65,12 @@ def evaluate_observation(observation, previous, day):
         candidate = result == 'dangling'
         dates = prior.get('dates', []) if prior.get('cname') == cname else []
         dates = sorted(set(dates + [day])) if candidate else []
-        return [Evaluation('DNS-001', **common, verdict='unknown' if missing else ('review' if candidate else 'pass'), detail='残存 CNAME 候補' if candidate else ('欠測' if missing else '残存の証拠なし'), data={'cname': cname, 'dates': dates})]
+        first = prior.get('first_evidence') if prior.get('cname') == cname else None
+        first = first or evidence
+        detail = f'残存 CNAME 候補（{len(dates)}観測日）' if candidate else ('欠測' if missing else '残存の証拠なし')
+        return [Evaluation('DNS-001', **common, verdict='unknown' if missing else ('review' if candidate else 'pass'), detail=detail,
+                           data={'cname': cname, 'dates': dates, 'first_evidence': first if candidate else [],
+                                 'previous_evidence': first if candidate and first != evidence else []})]
     return []
 
 
@@ -75,6 +80,7 @@ RULE_CONTRACTS = {
     'PORT-001': 'TCP open/refused/missing. Examples: 443 open, 25 refused, 8080 missing.',
     'WEB-001': 'URL, title, visible text. Date-only change is stable; title change differs.',
     'DNS-001': 'CNAME and target NXDOMAIN. SERVFAIL is unknown; recovery is pass.',
+    'TAKEOVER-001': 'Same-run DNS and HTTP observations match an operator-configured unbound service response.',
     'EXPOSURE-001': 'Discovery/open TCP/successful Web and previous valid observation.',
     'TEST-001': 'Synthetic-only violation/pass/unknown for notification acceptance tests.',
 }
@@ -86,9 +92,55 @@ def validate_rules(ids):
     return ids
 
 
-def evaluate(observations, previous, day, enabled=None):
+def takeover(web, dns, profiles, previous, day):
+    refs = [o.id for o in (dns, web) if o and o.id is not None]
+    e = Evaluation('TAKEOVER-001', web.root, web.host, web.target, 'unknown', 'DNS・HTTP証拠不足', refs)
+    prior = previous.get(e.key, {}).get('data', {})
+    cname = dns.evidence.get('cname') if dns else None
+    if not dns or dns.result == 'missing':
+        e.data = {**prior, 'gap': True}
+        return e
+    matches = [p for p in profiles if isinstance(cname, str) and
+               (cname == p['suffix'] or cname.endswith('.' + p['suffix']))]
+    if not matches:
+        if prior:
+            e.verdict, e.detail = 'info', '参照先が対象サービス外に変更'
+            return e
+        return None
+    profile = max(matches, key=lambda p: len(p['suffix']))
+    if prior.get('cname') != cname or prior.get('profile') != profile:
+        prior = {}
+    e.data = {**prior, 'cname': cname, 'profile': profile}
+    http = web.evidence
+    if web.result != 'ok' or not http.get('title') or not http.get('text'):
+        e.data['gap'] = True
+        return e
+    if http.get('status') == profile['status'] and http['title'] == profile['title'] and profile['message'] in http['text']:
+        dates = sorted(set(prior.get('dates', []) + [day]))
+        history = prior.get('normal_refs', []) + prior.get('first_refs', [])
+        e.data.update(dates=dates, first_refs=prior.get('first_refs', refs), previous_evidence=history)
+        e.detail = f"{cname} / 設定不在を示す応答「{profile['message']}」 / {len(dates)}観測日 ({dates[0]} ～ {dates[-1]})"
+        if prior.get('normal_day'):
+            e.detail += ' / 以前の通常応答 ' + prior['normal_day']
+        if prior.get('gap'):
+            e.detail += ' / 間に欠測あり'
+        e.verdict = 'review'
+    else:
+        e.verdict, e.detail = 'info', '設定不在の応答条件に一致せず'
+        e.data = {'cname': cname, 'profile': profile}
+        if 200 <= http.get('status', 0) < 300:
+            e.data.update(normal_day=day, normal_refs=refs)
+    return e
+
+
+def evaluate(observations, previous, day, enabled=None, profiles=()):
     results = {}
+    dns = {(o.root,o.host): o for o in observations if o.kind == 'dns'}
     for o in observations:
+        if profiles and o.kind == 'web' and (enabled is None or 'TAKEOVER-001' in enabled):
+            item = takeover(o, dns.get((o.root,o.host)), profiles, previous, day)
+            if item:
+                results[item.key] = item
         for rule in RULES.values():
             for evaluation in rule(o, previous, day):
                 results[evaluation.key] = evaluation
@@ -106,7 +158,7 @@ def evaluate(observations, previous, day, enabled=None):
                     e.verdict, e.detail = 'review', '接続拒否の後に再到達'
             results[e.key] = e
     for key, prior in previous.items():
-        if key not in results and prior['rule'] != 'EXPOSURE-001':
+        if key not in results and prior['rule'] not in ('EXPOSURE-001', 'TAKEOVER-001'):
             results[key] = Evaluation(prior['rule'], prior['root'], prior['host'], prior['target'], 'unknown', '今回の証拠が欠測')
     return [e for e in results.values() if enabled is None or e.rule in enabled]
 

@@ -93,6 +93,7 @@ class Config:
     report_timezone: str = 'Asia/Tokyo'
     llm_summary: bool = False
     rules: dict = field(default_factory=dict, kw_only=True)
+    takeover_profiles: list = field(default_factory=list, kw_only=True)
     tools: dict = field(default_factory=dict)
     limits: dict = field(default_factory=lambda: {'timeout': 10, 'rate': 10, 'concurrency': 10, 'process_timeout': 600, 'ip_interval_ms': 100})
     summary: dict = field(default_factory=dict)
@@ -102,6 +103,18 @@ class Config:
         with open(path, 'rb') as stream:
             data = tomllib.load(stream)
         config = cls(**data)
+        if not isinstance(config.takeover_profiles, list):
+            raise ValueError('takeover_profiles: expected array of tables')
+        suffixes = set()
+        for profile in config.takeover_profiles:
+            if not isinstance(profile, dict) or set(profile) != {'suffix', 'status', 'title', 'message'}:
+                raise ValueError('takeover_profiles: expected suffix, status, title and message')
+            if any(not isinstance(profile[k], str) or not profile[k].strip() for k in ('suffix','title','message')):
+                raise ValueError('takeover_profiles: empty or invalid text')
+            profile['suffix'] = hostname(profile['suffix'])
+            if profile['suffix'] in suffixes or '.' not in profile['suffix'] or type(profile['status']) != int or not 100 <= profile['status'] <= 599:
+                raise ValueError('takeover_profiles: invalid suffix or HTTP status')
+            suffixes.add(profile['suffix'])
         from .rules import validate_rules
         if not isinstance(config.rules, dict) or set(config.rules) - {'enabled'}:
             raise ValueError('rules: expected enabled')
