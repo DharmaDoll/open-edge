@@ -502,3 +502,9 @@ max_calls_per_run = 5
 - [運用要件](requirements.md)：観測対象、判定、通知、禁止事項。
 - [SQLite スキーマ](database-schema.md)：保存済み証拠を調べるときの入口。
 - [実装計画](implementation.md)：実装済み範囲と検証状況。
+
+### 配布前のイメージ検査
+
+メンテナーは **Publish container image** の実行画面で `trivy-image-report` を取得できます。`trivy-report.json` はOSパッケージとアプリケーション依存関係の全検出一覧、`trivy-summary.txt` は修正版のあるCriticalと同梱ツール4本の解析状況です。`not analyzed` は依存パッケージ一覧を確認できなかったことを示します。
+
+修正版のあるCriticalが見つかった場合は、該当するベースイメージまたは同梱ツールを更新して再実行します。検査自体の失敗でも配布は停止します。レポート生成前に失敗した場合は、検査ステップのログでDB取得やイメージ読み取りのエラーを確認してください。
