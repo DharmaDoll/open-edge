@@ -1,9 +1,9 @@
 """Pure rules. Register stable IDs, evidence contracts and synthetic examples here."""
 from dataclasses import dataclass, field
 import json
-from .model import fingerprint
+from .model import fingerprint, in_scope
 
-VERSION = '3'
+VERSION = '4'
 
 
 @dataclass
@@ -53,7 +53,12 @@ def evaluate_observation(observation, previous, day):
         key = Evaluation('WEB-001', **common, verdict='', detail='').key
         prior = previous.get(key)
         changed = not prior or prior['data'].get('fingerprint') != current
-        return [Evaluation('WEB-001', **common, verdict='unknown' if missing else 'info', detail='欠測' if missing else ('初観測・内容変更' if changed else '変更なし'), data={'fingerprint': current, 'changed': changed, 'previous_evidence': prior['evidence'] if prior else []})]
+        status = o.evidence.get('status')
+        old_status = prior['data'].get('status') if prior else None
+        detail = '初観測・内容変更' if changed else '変更なし'
+        if status == 404:
+            detail += f' / HTTP {old_status} → 404' if old_status and old_status != status else ' / HTTP 404'
+        return [Evaluation('WEB-001', **common, verdict='unknown' if missing else 'info', detail='欠測' if missing else detail, data={'status': status, 'fingerprint': current, 'changed': changed, 'previous_evidence': prior['evidence'] if prior else []})]
     if o.kind == 'dns':
         key = Evaluation('DNS-001', **common, verdict='', detail='').key
         prior = previous.get(key, {}).get('data', {})
@@ -92,7 +97,7 @@ def validate_rules(ids):
     return ids
 
 
-def takeover(web, dns, profiles, previous, day):
+def takeover(web, dns, profiles, previous, day, roots):
     refs = [o.id for o in (dns, web) if o and o.id is not None]
     e = Evaluation('TAKEOVER-001', web.root, web.host, web.target, 'unknown', 'DNS・HTTP証拠不足', refs)
     prior = previous.get(e.key, {}).get('data', {})
@@ -102,24 +107,29 @@ def takeover(web, dns, profiles, previous, day):
         return e
     matches = [p for p in profiles if isinstance(cname, str) and
                (cname == p['suffix'] or cname.endswith('.' + p['suffix']))]
-    if not matches:
+    external = isinstance(cname, str) and not any(in_scope(cname, root) for root in roots)
+    if not matches and not external:
         if prior:
             e.verdict, e.detail = 'info', '参照先が対象サービス外に変更'
             return e
         return None
-    profile = max(matches, key=lambda p: len(p['suffix']))
+    profile = max(matches, key=lambda p: len(p['suffix']), default=None)
     if prior.get('cname') != cname or prior.get('profile') != profile:
         prior = {}
     e.data = {**prior, 'cname': cname, 'profile': profile}
     http = web.evidence
-    if web.result != 'ok' or not http.get('title') or not http.get('text'):
+    if web.result != 'ok' or not isinstance(http.get('status'), int):
         e.data['gap'] = True
         return e
-    if http.get('status') == profile['status'] and http['title'] == profile['title'] and profile['message'] in http['text']:
+    specific = (profile and http['status'] == profile['status']
+                and http.get('title') == profile['title'] and profile['message'] in (http.get('text') or ''))
+    if specific or (external and http['status'] == 404):
         dates = sorted(set(prior.get('dates', []) + [day]))
         history = prior.get('normal_refs', []) + prior.get('first_refs', [])
         e.data.update(dates=dates, first_refs=prior.get('first_refs', refs), previous_evidence=history)
-        e.detail = f"{cname} / 設定不在を示す応答「{profile['message']}」 / {len(dates)}観測日 ({dates[0]} ～ {dates[-1]})"
+        e.data['signal'] = 'service_response' if specific else 'external_cname_404'
+        reason = f"設定不在を示す応答「{profile['message']}」" if specific else '外部CNAMEとHTTP 404（弱い候補）'
+        e.detail = f"{cname} / {reason} / {len(dates)}観測日 ({dates[0]} ～ {dates[-1]})"
         if prior.get('normal_day'):
             e.detail += ' / 以前の通常応答 ' + prior['normal_day']
         if prior.get('gap'):
@@ -133,12 +143,13 @@ def takeover(web, dns, profiles, previous, day):
     return e
 
 
-def evaluate(observations, previous, day, enabled=None, profiles=()):
+def evaluate(observations, previous, day, enabled=None, profiles=(), roots=()):
+    roots = roots or {o.root for o in observations}
     results = {}
     dns = {(o.root,o.host): o for o in observations if o.kind == 'dns'}
     for o in observations:
-        if profiles and o.kind == 'web' and (enabled is None or 'TAKEOVER-001' in enabled):
-            item = takeover(o, dns.get((o.root,o.host)), profiles, previous, day)
+        if o.kind == 'web' and (enabled is None or 'TAKEOVER-001' in enabled):
+            item = takeover(o, dns.get((o.root,o.host)), profiles, previous, day, roots)
             if item:
                 results[item.key] = item
         for rule in RULES.values():

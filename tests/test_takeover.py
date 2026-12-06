@@ -21,7 +21,7 @@ class TakeoverTest(unittest.TestCase):
             item, = evaluate([dns,web], prior, day, ['TAKEOVER-001'], [profile])
             prior[item.key] = asdict(item)
             return item
-        self.assertEqual(run('01',404,'Not found').verdict,'info')
+        self.assertEqual(run('01',404,'Not found').data['signal'],'external_cname_404')
         self.assertEqual(run('02',200,'Portal').verdict,'info')
         self.assertEqual(run('03',404,profile['message']).data['normal_day'],'02')
         self.assertEqual(run('03',404,profile['message']).data['dates'],['03'])
@@ -31,7 +31,30 @@ class TakeoverTest(unittest.TestCase):
         self.assertTrue(item.data['gap'])
         self.assertEqual(item.data['dates'],['03','05'])
         self.assertEqual(run('06',404,profile['message'],'new.hosting.example').data['dates'],['06'])
-        self.assertEqual(run('07',404,profile['message'],'nothosting.example').verdict,'info')
+        self.assertEqual(run('07',404,profile['message'],'nothosting.example').data['signal'],'external_cname_404')
+
+    def test_unconfigured_404_and_scope(self):
+        roots = ['example.test', 'other.example']
+        dns = Observation(roots[0], roots[0], 'dns', roots[0], 'ok', '01', 'fixture', {}, 1)
+        web = Observation(roots[0], roots[0], 'web', 'https://example.test/', 'ok', '01',
+                          'fixture', {'status': 200}, 2)
+        def assess(prior, day):
+            return {e.rule: e for e in evaluate([dns, web], prior, day, roots=roots)}
+
+        dns.evidence['cname'] = 'outside.example'
+        prior = {e.key: asdict(e) for e in assess({}, '01').values()}
+        web.evidence['status'] = 404
+        first = assess(prior, '02')
+        self.assertIn('200 → 404', first['WEB-001'].detail)
+        item = first['TAKEOVER-001']
+        self.assertEqual(item.data['signal'], 'external_cname_404')
+        self.assertEqual(item.data['normal_day'], '01')
+        prior[item.key] = asdict(item)
+        self.assertEqual(assess(prior, '02')['TAKEOVER-001'].data['dates'], ['02'])
+        self.assertEqual(assess(prior, '03')['TAKEOVER-001'].data['dates'], ['02', '03'])
+        for cname in (None, 'app.other.example'):
+            dns.evidence['cname'] = cname
+            self.assertNotIn('TAKEOVER-001', assess({}, '04'))
 
     def test_saved_candidate_replays_without_violation_notice(self):
         profile = dict(suffix='hosting.example', status=404, title='Example service', message='No site configured')

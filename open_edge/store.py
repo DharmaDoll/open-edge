@@ -93,9 +93,9 @@ class Store:
                 o.id = cursor.lastrowid
                 self.db.execute('UPDATE observations SET data=? WHERE id=?', (json.dumps(asdict(o)), o.id))
 
-    def save_evaluation_input(self, run_id, observations, previous, day, enabled=None, profiles=()):
+    def save_evaluation_input(self, run_id, observations, previous, day, enabled=None, profiles=(), roots=()):
         # Exact inputs, independent of subsequently added runs and observations.
-        payload = {'rule_version': VERSION, 'day': day, 'takeover_profiles': profiles,
+        payload = {'rule_version': VERSION, 'day': day, 'takeover_profiles': profiles, 'roots': roots,
                    'observations': [asdict(o) for o in observations], 'previous': previous, 'enabled_rules': enabled}
         with self.db:
             self.db.execute('INSERT INTO evaluation_inputs VALUES(?,?)',

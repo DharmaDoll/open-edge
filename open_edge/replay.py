@@ -29,7 +29,7 @@ def reassess(database, run_id, rules, new_only):
         targets = first_discoveries(db, run_id) if new_only else None
         obs = [Observation(**o) for o in data['observations'] if targets is None or (o['root'], o['host']) in targets]
         prior = {k:v for k,v in data['previous'].items() if targets is None or (v['root'],v['host']) in targets}
-        evaluations = evaluate(obs, prior, data['day'], rules, data.get('takeover_profiles', []))
+        evaluations = evaluate(obs, prior, data['day'], rules, data.get('takeover_profiles', []), data.get('roots', ()))
         return {'run_id': run_id, 'rule_version': VERSION, 'rules': rules, 'evaluations': [asdict(e) for e in evaluations]}
     finally:
         db.close()
@@ -46,7 +46,7 @@ def replay_run(database, run_id):
         if payload['rule_version'] != VERSION:
             raise ValueError('replay: rule version mismatch; use the recorded code version')
         observations = [Observation(**item) for item in payload['observations']]
-        evaluations = evaluate(observations, payload['previous'], payload['day'], payload.get('enabled_rules'), payload.get('takeover_profiles', []))
+        evaluations = evaluate(observations, payload['previous'], payload['day'], payload.get('enabled_rules'), payload.get('takeover_profiles', []), payload.get('roots', ()))
         actual = {e.key: asdict(e) for e in evaluations}
         saved = {}
         for key, data in db.execute('SELECT key,data FROM evaluations WHERE run_id=?', (run_id,)):

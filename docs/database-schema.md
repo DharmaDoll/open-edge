@@ -43,7 +43,9 @@ erDiagram
 
 ## JSON の読み方
 
-ルール版3では判定入力に `takeover_profiles` を保存する。TAKEOVER-001の過去判定には
+ルール版4では判定入力に登録ドメイン一覧 `roots` を保存し、候補の `data.signal` は外部CNAMEと404なら `external_cname_404`、サービス固有条件との一致なら `service_response` とする。WEB-001のdata.statusにはHTTPステータスを保持する。
+
+ルール版3から判定入力に `takeover_profiles` を保存する。TAKEOVER-001の過去判定には
 比較したCNAME・条件、通常応答の日付と証拠ID、初回候補の証拠ID、検出日一覧と欠測フラグを保持する。
 新しい条件を導入する前の履歴には比較用の状態がない。旧ルール版のreplayには当時のコードを使う。
 
