@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 from .model import utc_now
-from .rules import VERSION, transition
+from .rules import BUILTIN_PROFILES, VERSION, transition
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS runs (
@@ -95,7 +95,7 @@ class Store:
 
     def save_evaluation_input(self, run_id, observations, previous, day, enabled=None, profiles=(), roots=()):
         # Exact inputs, independent of subsequently added runs and observations.
-        payload = {'rule_version': VERSION, 'day': day, 'takeover_profiles': profiles, 'roots': roots,
+        payload = {'rule_version': VERSION, 'day': day, 'takeover_profiles': profiles, 'roots': roots, 'builtin_profiles': BUILTIN_PROFILES,
                    'observations': [asdict(o) for o in observations], 'previous': previous, 'enabled_rules': enabled}
         with self.db:
             self.db.execute('INSERT INTO evaluation_inputs VALUES(?,?)',

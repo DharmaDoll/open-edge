@@ -56,6 +56,30 @@ class TakeoverTest(unittest.TestCase):
             dns.evidence['cname'] = cname
             self.assertNotIn('TAKEOVER-001', assess({}, '04'))
 
+    def test_builtin_zendesk_uses_cname_boundary_and_customer_response(self):
+        host = 'support.example.test'
+        dns = Observation('example.test', host, 'dns', host, 'ok', '01', 'fixture',
+                          {'cname': 'tenant.zendesk.com'}, 1)
+        web = Observation(dns.root, host, 'web', 'https://' + host, 'ok', '01', 'fixture',
+                          {'status': 200, 'text': 'Welcome'}, 2)
+        def assess(profiles=()):
+            item, = evaluate([dns, web], {}, '01', ['TAKEOVER-001'], profiles)
+            return item
+        self.assertEqual(assess().verdict, 'info')
+        for phrase in ['HELP CENTRE CLOSED', 'This Help Centre No Longer Exists']:
+            web.evidence['text'] = phrase
+            result = assess()
+            self.assertEqual(result.data['profile']['template'], 'zendesk-takeover')
+            self.assertEqual(result.data['matched_message'].upper(), phrase.upper())
+            self.assertEqual(result.data['signal'], 'service_response')
+            self.assertEqual(result.evidence, [1, 2])
+        custom = dict(suffix='zendesk.com', title='Other', status=404, message='Other')
+        self.assertEqual(assess([custom]).verdict, 'info')
+        dns.evidence['cname'] = 'notzendesk.com'
+        self.assertEqual(assess().verdict, 'info')
+        web.evidence['status'] = 404
+        self.assertEqual(assess().data['signal'], 'external_cname_404')
+
     def test_saved_candidate_replays_without_violation_notice(self):
         profile = dict(suffix='hosting.example', status=404, title='Example service', message='No site configured')
         with tempfile.TemporaryDirectory() as temporary:

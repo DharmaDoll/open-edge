@@ -43,6 +43,8 @@ erDiagram
 
 ## JSON の読み方
 
+ルール版5では `evaluation_inputs.data.builtin_profiles` に標準条件と上流版を保存する。選定した標準条件は判定の `data.profile`、一致した条件文言は `data.matched_message` に入る。選定はCNAMEの最長サフィックス一致、同じサフィックスでは利用者設定が優先。
+
 ルール版4では判定入力に登録ドメイン一覧 `roots` を保存し、候補の `data.signal` は外部CNAMEと404なら `external_cname_404`、サービス固有条件との一致なら `service_response` とする。WEB-001のdata.statusにはHTTPステータスを保持する。
 
 ルール版3から判定入力に `takeover_profiles` を保存する。TAKEOVER-001の過去判定には

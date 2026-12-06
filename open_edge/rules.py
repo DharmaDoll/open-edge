@@ -3,7 +3,16 @@ from dataclasses import dataclass, field
 import json
 from .model import fingerprint, in_scope
 
-VERSION = '4'
+VERSION = '5'
+
+# CNAME routing is open-edge policy. Upstream supplies only the response phrases.
+BUILTIN_PROFILES = ({
+    'suffix': 'zendesk.com',
+    'template': 'zendesk-takeover',
+    'revision': '3c29bfc0cbceae06014a38c2baa2936b981f0038',
+    'messages': ['this help centre no longer exists', 'Help Centre Closed'],
+},)
+
 
 
 @dataclass
@@ -121,14 +130,30 @@ def takeover(web, dns, profiles, previous, day, roots):
     if web.result != 'ok' or not isinstance(http.get('status'), int):
         e.data['gap'] = True
         return e
-    specific = (profile and http['status'] == profile['status']
-                and http.get('title') == profile['title'] and profile['message'] in (http.get('text') or ''))
-    if specific or (external and http['status'] == 404):
+    message = None
+    text = http.get('text') or ''
+    if profile and 'template' in profile:
+        folded = text.casefold()
+        message = next((word for word in profile['messages'] if word.casefold() in folded), None)
+        if not text and http['status'] != 404:
+            e.detail = 'サービスを識別、HTTP本文抜粋が欠測'
+            e.data['gap'] = True
+            return e
+    elif (profile and http['status'] == profile['status'] and http.get('title') == profile['title']
+          and profile['message'] in text):
+        message = profile['message']
+    if message or (external and http['status'] == 404):
         dates = sorted(set(prior.get('dates', []) + [day]))
         history = prior.get('normal_refs', []) + prior.get('first_refs', [])
         e.data.update(dates=dates, first_refs=prior.get('first_refs', refs), previous_evidence=history)
-        e.data['signal'] = 'service_response' if specific else 'external_cname_404'
-        reason = f"設定不在を示す応答「{profile['message']}」" if specific else '外部CNAMEとHTTP 404（弱い候補）'
+        e.data['signal'] = 'service_response' if message else 'external_cname_404'
+        reason = f"設定不在を示す応答「{message}」" if message else '外部CNAMEとHTTP 404（弱い候補）'
+        if message:
+            e.data['matched_message'] = message
+        else:
+            e.data.pop('matched_message', None)
+        if profile and 'template' in profile:
+            reason = f"{profile['template']} / {reason}"
         e.detail = f"{cname} / {reason} / {len(dates)}観測日 ({dates[0]} ～ {dates[-1]})"
         if prior.get('normal_day'):
             e.detail += ' / 以前の通常応答 ' + prior['normal_day']
@@ -143,7 +168,9 @@ def takeover(web, dns, profiles, previous, day, roots):
     return e
 
 
-def evaluate(observations, previous, day, enabled=None, profiles=(), roots=()):
+def evaluate(observations, previous, day, enabled=None, profiles=(), roots=(), builtin_profiles=BUILTIN_PROFILES):
+    # The longest suffix wins; operator settings win ties.
+    profiles = [*profiles, *builtin_profiles]
     roots = roots or {o.root for o in observations}
     results = {}
     dns = {(o.root,o.host): o for o in observations if o.kind == 'dns'}
