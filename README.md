@@ -75,7 +75,7 @@ docker compose run --rm observe
 既存のlocal.tomlを使う場合、ツールのlockにはコンテナ内の `/app/config/tools.lock.json` を指定します。
 cronでは同じユーザーでリポジトリに移動して `docker compose run --rm -T observe` を実行します。
 UID/GIDが既定の1000と異なる場合はcronにも上記の環境変数を設定してください。
-配布イメージを使う場合は `OPEN_EDGE_IMAGE=ghcr.io/dharmadoll/open-edge:<公開済みタグ>` を
+配布イメージを使う場合は `OPEN_EDGE_IMAGE=ghcr.io/dharmadoll/open-edge@sha256:<配布サマリーの64桁の値>` を
 exportし、ビルドの代わりに `docker compose pull demo` を実行します。
 
 メンテナーがGitHub Releaseを公開すると、Actionsの **Publish container image** が

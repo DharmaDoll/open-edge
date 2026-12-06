@@ -15,10 +15,12 @@ Docker環境では、この節で初回設定から定期実行まで進めら�
    ```
 
    ```dotenv
-   OPEN_EDGE_IMAGE=ghcr.io/dharmadoll/open-edge:sha-bc8a71faf40c98142f41bed3093c21199d5800fe
+   OPEN_EDGE_IMAGE=ghcr.io/dharmadoll/open-edge@sha256:7b1f50956de29944836a9c4ba495bd008490735afdfcd6708fb2250fba645424
    OPEN_EDGE_UID=501
    OPEN_EDGE_GID=20
    ```
+
+   上記は既存の配布イメージで使える値です。新しい版を使うときはGitHub Actions の **Publish container image** の実行サマリーにある完全な参照を `OPEN_EDGE_IMAGE` にコピーします。シェルで以前の値をexportしていた場合は `unset OPEN_EDGE_IMAGE` で解除してください。
 
 2. 公開イメージを取得し、付属のサンプルでレポートを確認します。Macでは最後のコマンドでブラウザが開きます。
 
@@ -40,6 +42,10 @@ Docker環境では、この節で初回設定から定期実行まで進めら�
    docker compose run --rm observe
    open data/live/reports/index.html
    ```
+
+### 配布イメージの更新と切り戻し
+
+更新前に現在の `OPEN_EDGE_IMAGE` を控えます。`.env` の値を新しい配布サマリーの参照に置き換え、`docker compose pull demo` と `docker compose run --rm demo` で確認します。次回の `observe` もこの参照を使います。切り戻す場合は控えた参照に戻して同じ手順を実行します。これはイメージの切り戻しで、履歴DBを過去の状態に戻す操作は含みません。
 
 ### 定期実行とリトライ
 

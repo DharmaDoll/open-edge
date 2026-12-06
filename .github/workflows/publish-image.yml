@@ -30,7 +30,7 @@ jobs:
           mkdir -p data
           export OPEN_EDGE_UID="$(id -u)" OPEN_EDGE_GID="$(id -g)"
           docker compose build demo
-          docker compose run --pull never --rm demo
+          docker compose run --rm demo
           test -s data/demo/reports/index.html
           test -s data/demo/history.sqlite3
       - name: Publish verified image
@@ -38,5 +38,13 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$OPEN_EDGE_IMAGE"
-          echo "Published \`$OPEN_EDGE_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          docker push "$OPEN_EDGE_IMAGE" | tee "$RUNNER_TEMP/image-push.log"
+          tag=${OPEN_EDGE_IMAGE##*:}
+          digest=$(awk -v tag="$tag:" '$1 == tag && $2 == "digest:" {print $3}' "$RUNNER_TEMP/image-push.log")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          pinned="${OPEN_EDGE_IMAGE%:*}@$digest"
+          export OPEN_EDGE_IMAGE="$pinned" OPEN_EDGE_UID=$(id -u) OPEN_EDGE_GID=$(id -g)
+          docker compose pull demo
+          docker compose run --rm demo
+          printf 'Published `%s`\n' "$pinned" >> "$GITHUB_STEP_SUMMARY"
