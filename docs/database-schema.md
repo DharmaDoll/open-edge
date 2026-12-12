@@ -38,6 +38,10 @@ erDiagram
 
 ## JSON の読み方
 
+ルール版7のTLS観測（`kind=tls`）はホスト・IP・ポート別に記録し、検証成功時は有効期限 `not_after_epoch`（UTCのUnix秒）、証明書エラー時は `verify_code` と理由、接続欠測時は理由を保存する。判定では観測時刻から有効期限までの残り時間を使う。
+
+ルール版6では `evaluation_inputs.data.port_policies` に実行時の公開ポート方針を保存する。PORT-POLICY-001の判定には適用した方針とTCP観測IDを記録する。
+
 ルール版5では `evaluation_inputs.data.builtin_profiles` に標準条件と上流版を保存する。選定した標準条件は判定の `data.profile`、一致した条件文言は `data.matched_message` に入る。選定はCNAMEの最長サフィックス一致、同じサフィックスでは利用者設定が優先。
 
 ルール版4では判定入力に登録ドメイン一覧 `roots` を保存し、候補の `data.signal` は外部CNAMEと404なら `external_cname_404`、サービス固有条件との一致なら `service_response` とする。WEB-001のdata.statusにはHTTPステータスを保持する。

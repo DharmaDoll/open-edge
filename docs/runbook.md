@@ -45,6 +45,21 @@ Docker環境では、この節で初回設定から定期実行まで進めら�
    open data/live/reports/index.html
    ```
 
+### 配布元と構成部品を検証する
+
+署名に対応した配布では、**Publish container image** の `attest` ジョブが成功したことを確認します。GitHub CLIにログインし、リポジトリ直下で次を実行します。`image` には配布サマリーの完全な参照を、`commit` には期待するリリースのソースコミット（40桁）を指定します。
+
+```bash
+image='ghcr.io/dharmadoll/open-edge@sha256:<対象digest>'
+commit='<リリースのソースコミット>'
+policy=(--repo DharmaDoll/open-edge --signer-workflow DharmaDoll/open-edge/.github/workflows/publish-image.yml --source-digest "$commit")
+gh attestation verify "oci://$image" "${policy[@]}"
+gh attestation verify "oci://$image" "${policy[@]}" --predicate-type https://spdx.dev/Document --format json > verified-sbom.json
+jq -r '.[0].verificationResult.statement.predicate.packages[] | [.name, .versionInfo] | @tsv' verified-sbom.json
+```
+
+来歴証明とSBOM証明は同じイメージdigestを対象にGitHubへ登録します。この変更より前に公開したイメージには当時の署名はありません。`publish` 成功後に `attest` が失敗した場合は、配布担当者が失敗したジョブを再実行してから利用者に案内してください。
+
 ### 配布イメージの更新と切り戻し
 
 更新前に現在の `OPEN_EDGE_IMAGE` を控えます。`.env` の値を新しい配布サマリーの参照に置き換え、`docker compose pull demo` と `docker compose run --rm demo` で確認します。次回の `observe` もこの参照を使います。切り戻す場合は控えた参照に戻して同じ手順を実行します。これはイメージの切り戻しで、履歴DBを過去の状態に戻す操作は含みません。
@@ -221,6 +236,28 @@ ip_interval_ms = 100
 すべてのlimits項目は正の整数で指定します。
 
 認証が必要な列挙元を使う場合は subfinder の provider ファイルを別途用意し、`provider_config` にパスを指定します。認証値をこの TOML に直接書かず、provider ファイルは Git 管理外かつ限定したアクセス権で保管してください。
+
+### 許可したポート以外の公開を検出する
+
+`tcp_ports` は接続確認するポートです。`[[port_policies]]` はその結果を評価する設定で、指定しても検査先は増えません。例えば22番と443番を観測し、通常は443番だけ、管理ホストでは両方を許可する場合は、先頭に `tcp_ports = [22, 443]`、`web_ports = [443]` を設定し、次を末尾に追加します。
+
+```toml
+[[port_policies]]
+domain = "example.co.jp"
+allowed_ports = [443]
+
+[[port_policies]]
+host = "admin.example.co.jp"
+allowed_ports = [22, 443]
+```
+
+個別ホストが最優先で、次に一致する最も具体的なドメイン（その名前自身と配下）を適用します。空の許可リストは「すべてのポート公開を禁止」です。該当する設定がないホストは通常どおり観測します。有効ルールを限定する場合は `rules.enabled` に `PORT-POLICY-001` を追加してください。許可外の接続成功はレポートの「違反」に記録し、欠測や観測行の不在では過去の違反を解消しません。
+
+### HTTPS証明書の確認
+
+`TLS-001` は `web_ports` に指定した443・8443番について、TCP接続に成功した公開IPごとにTLS接続を1回行います。SNIと証明書の名前検証には選定したホスト名を使います。明示的にルールを選択する場合は `rules.enabled` に `TLS-001` を追加してください。
+
+実行別HTMLの「TLS証明書」で結果を確認します。期限切れ・ホスト名不一致・信頼チェーンの検証失敗は違反、有効期限まで30日以内は更新の確認候補、タイムアウトやハンドシェイク中断は欠測です。信頼の基準は実行環境のCAストアです。検証失敗時にはOpenSSLが最初に返した理由を記録します。
 
 ### 有効にするルールの扱い
 

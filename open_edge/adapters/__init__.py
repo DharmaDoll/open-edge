@@ -5,6 +5,7 @@ from .subfinder import discover
 from .dnsx import resolve
 from .naabu import scan
 from .httpx import observe
+from .tls import observe_tls
 
 
 @dataclass(frozen=True)
@@ -13,3 +14,4 @@ class Adapters:
     resolve: Callable = resolve
     scan: Callable = scan
     observe: Callable = observe
+    tls: Callable = observe_tls

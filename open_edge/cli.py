@@ -76,8 +76,8 @@ def execute(config, output, day, fixture=None, collector=None, new_from=None):
                 if targets is not None:
                     previous = {k:v for k,v in previous.items() if (v['root'],v['host']) in targets}
                 enabled = config.rules.get('enabled')
-                store.save_evaluation_input(run_id, observations, previous, day, enabled, config.takeover_profiles, config.domains)
-                evaluations = evaluate(observations, previous, day, enabled, config.takeover_profiles, config.domains)
+                store.save_evaluation_input(run_id, observations, previous, day, enabled, config.takeover_profiles, config.domains, port_policies=config.port_policies)
+                evaluations = evaluate(observations, previous, day, enabled, config.takeover_profiles, config.domains, port_policies=config.port_policies)
                 missing = any(o.result in ('missing', 'unknown') for o in observations)
                 failed_sources = any(s['status'] in ('partial', 'failed') for s in sources)
                 status = 'partial' if missing or failed_sources else 'success'

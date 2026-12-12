@@ -92,6 +92,7 @@ class Config:
     web_ports: list[int] = field(default_factory=list)
     report_timezone: str = 'Asia/Tokyo'
     rules: dict = field(default_factory=dict, kw_only=True)
+    port_policies: list = field(default_factory=list, kw_only=True)
     takeover_profiles: list = field(default_factory=list, kw_only=True)
     tools: dict = field(default_factory=dict)
     limits: dict = field(default_factory=lambda: {'timeout': 10, 'rate': 10, 'concurrency': 10, 'process_timeout': 600, 'ip_interval_ms': 100})
@@ -116,6 +117,23 @@ class Config:
             if profile['suffix'] in suffixes or '.' not in profile['suffix'] or type(profile['status']) != int or not 100 <= profile['status'] <= 599:
                 raise ValueError('takeover_profiles: invalid suffix or HTTP status')
             suffixes.add(profile['suffix'])
+        if not isinstance(config.port_policies, list):
+            raise ValueError('port_policies: expected array of tables')
+        seen = set()
+        for policy in config.port_policies:
+            if not isinstance(policy, dict) or set(policy) not in (
+                {'host', 'allowed_ports'}, {'domain', 'allowed_ports'}
+            ):
+                raise ValueError('port_policies: specify host or domain, and allowed_ports')
+            scope = 'host' if 'host' in policy else 'domain'
+            policy[scope] = hostname(policy[scope])
+            ports = policy['allowed_ports']
+            if not isinstance(ports, list) or any(type(port) != int or not 1 <= port <= 65535 for port in ports):
+                raise ValueError('port_policies.allowed_ports: expected ports in 1..65535')
+            key = (scope, policy[scope])
+            if key in seen:
+                raise ValueError('port_policies: duplicate scope')
+            seen.add(key)
         from .rules import validate_rules
         if not isinstance(config.rules, dict) or set(config.rules) - {'enabled'}:
             raise ValueError('rules: expected enabled')
@@ -166,13 +184,13 @@ class Observation:
         if self.root not in config.domains or not in_scope(self.host, self.root):
             raise ValueError('observation: out of scope')
         self.observed_at = timestamp(self.observed_at)
-        allowed = {'discovery', 'dns', 'tcp', 'web'}
+        allowed = {'discovery', 'dns', 'tcp', 'web', 'tls'}
         if synthetic:
             allowed.add('synthetic')
         if self.kind not in allowed:
             raise ValueError('observation.kind: unsupported')
         results = {'discovery': {'found', 'missing'}, 'tcp': {'open', 'refused', 'missing'},
-                   'web': {'ok', 'missing'}, 'dns': {'ok', 'clear', 'dangling', 'missing'},
+                   'tls': {'ok', 'invalid', 'missing'}, 'web': {'ok', 'missing'}, 'dns': {'ok', 'clear', 'dangling', 'missing'},
                    'synthetic': {'violation', 'pass', 'unknown'}}
         if self.result not in results[self.kind]:
             raise ValueError('observation.result: unsupported value for kind')

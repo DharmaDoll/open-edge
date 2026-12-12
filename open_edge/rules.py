@@ -1,9 +1,10 @@
 """Pure rules. Register stable IDs, evidence contracts and synthetic examples here."""
 from dataclasses import dataclass, field
 import json
+from datetime import datetime
 from .model import fingerprint, in_scope
 
-VERSION = '5'
+VERSION = '7'
 
 # CNAME routing is open-edge policy. Upstream supplies only the response phrases.
 BUILTIN_PROFILES = ({
@@ -52,6 +53,23 @@ def evaluate_observation(observation, previous, day):
     missing = o.result == 'missing'
     if o.kind == 'synthetic':
         return [Evaluation('TEST-001', **common, verdict=o.result, detail='合成違反の状態遷移')]
+    if o.kind == 'tls':
+        if missing:
+            verdict, detail = 'unknown', 'TLS接続欠測'
+        elif o.result == 'invalid':
+            code = o.evidence.get('verify_code')
+            detail = {9: '証明書の有効期間開始前', 10: '証明書の期限切れ',
+                      62: '証明書のホスト名不一致'}.get(code, '証明書の信頼チェーン検証失敗')
+            verdict = 'violation'
+        else:
+            remaining = o.evidence['not_after_epoch'] - datetime.fromisoformat(o.observed_at).timestamp()
+            if remaining < 0:
+                verdict, detail = 'violation', '証明書の期限切れ'
+            elif remaining <= 30 * 86400:
+                verdict, detail = 'review', '証明書の期限まで30日以内'
+            else:
+                verdict, detail = 'pass', '証明書検証成功'
+        return [Evaluation('TLS-001', **common, verdict=verdict, detail=detail)]
     if o.kind == 'tcp':
         result = {'open': '検出あり', 'refused': '検出なし', 'missing': '欠測'}[o.result]
         if o.target == '22':
@@ -91,6 +109,8 @@ def evaluate_observation(observation, previous, day):
 # New collectors can emit the same evidence contract without changing storage.
 RULES = {'observations-v1': evaluate_observation}
 RULE_CONTRACTS = {
+    'PORT-POLICY-001': 'An observed open TCP port is outside the applicable policy.',
+    'TLS-001': 'Verified HTTPS peer, expiry, OpenSSL verification error or missing handshake.',
     'PORT-001': 'TCP open/refused/missing. Examples: 443 open, 25 refused, 8080 missing.',
     'WEB-001': 'URL, title, visible text. Date-only change is stable; title change differs.',
     'DNS-001': 'CNAME and target NXDOMAIN. SERVFAIL is unknown; recovery is pass.',
@@ -168,13 +188,38 @@ def takeover(web, dns, profiles, previous, day, roots):
     return e
 
 
-def evaluate(observations, previous, day, enabled=None, profiles=(), roots=(), builtin_profiles=BUILTIN_PROFILES):
+def evaluate_port_policy(o, policies):
+    if o.result not in ('open', 'refused'):
+        return None
+    candidates = []
+    for policy in policies:
+        if policy.get('host') == o.host:
+            selected = policy
+            break
+        if 'domain' in policy and in_scope(o.host, policy['domain']):
+            candidates.append(policy)
+    else:
+        if not candidates:
+            return None
+        selected = max(candidates, key=lambda p: len(p['domain']))
+    violation = o.result == 'open' and int(o.target) not in selected['allowed_ports']
+    detail = '許可外のTCPポートに接続成功' if violation else '公開ポートの違反なし'
+    return Evaluation('PORT-POLICY-001', o.root, o.host, o.target,
+                      'violation' if violation else 'pass', detail,
+                      [] if o.id is None else [o.id], {'policy': selected})
+
+
+def evaluate(observations, previous, day, enabled=None, profiles=(), roots=(), builtin_profiles=BUILTIN_PROFILES, port_policies=()):
     # The longest suffix wins; operator settings win ties.
     profiles = [*profiles, *builtin_profiles]
     roots = roots or {o.root for o in observations}
     results = {}
     dns = {(o.root,o.host): o for o in observations if o.kind == 'dns'}
     for o in observations:
+        if o.kind == 'tcp' and port_policies and (enabled is None or 'PORT-POLICY-001' in enabled):
+            policy_result = evaluate_port_policy(o, port_policies)
+            if policy_result:
+                results[policy_result.key] = policy_result
         if o.kind == 'web' and (enabled is None or 'TAKEOVER-001' in enabled):
             item = takeover(o, dns.get((o.root,o.host)), profiles, previous, day, roots)
             if item:

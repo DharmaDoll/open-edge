@@ -37,6 +37,9 @@ class FakeRunner:
 
 class CollectorTests(unittest.TestCase):
     def setUp(self):
+        probe = patch('open_edge.adapters.tls.probe', return_value=('missing', {'reason': 'fixture'}))
+        probe.start()
+        self.addCleanup(probe.stop)
         self.config = Config.load('fixtures/config.toml')
         self.config.limits['rate'] = 1000000
         self.config.limits['ip_interval_ms'] = 1

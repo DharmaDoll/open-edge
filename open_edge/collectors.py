@@ -189,7 +189,7 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
         boundary = len(runner.records)
         yield observations + dns, runner.records[:boundary]
         enabled = set(config.rules.get('enabled', []))
-        if targets is not None and 'enabled' in config.rules and not enabled.intersection({'PORT-001', 'WEB-001', 'EXPOSURE-001', 'TAKEOVER-001'}):
+        if targets is not None and 'enabled' in config.rules and not enabled.intersection({'TLS-001', 'PORT-POLICY-001', 'PORT-001', 'WEB-001', 'EXPOSURE-001', 'TAKEOVER-001'}):
             return
 
         runner.schedule = Schedule(config)
@@ -199,6 +199,12 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
             observation.validate(config)
         before_web = len(runner.records)
         yield tcp, runner.records[boundary:before_web]
+        if 'enabled' not in config.rules or 'TLS-001' in enabled:
+            tls = adapters.tls(runner, tcp)
+            for observation in tls:
+                observation.validate(config)
+            yield tls, [{'name': 'tls', 'status': 'partial' if any(o.result == 'missing' for o in tls) else 'success',
+                         'endpoints': len(tls)}]
         if targets is not None and 'enabled' in config.rules and not enabled.intersection({'WEB-001', 'EXPOSURE-001', 'TAKEOVER-001'}):
             return
         web = adapters.observe(runner, tcp)

@@ -14,6 +14,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -55,7 +58,16 @@ jobs:
             ${{ runner.temp }}/trivy-report.json
             ${{ runner.temp }}/trivy-summary.txt
           if-no-files-found: warn
+      - name: Generate SPDX inventory from the scanned image report
+        run: |
+          "$RUNNER_TEMP/trivy" convert --format spdx-json --output "$RUNNER_TEMP/image.spdx.json" "$RUNNER_TEMP/trivy-report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-sbom
+          path: ${{ runner.temp }}/image.spdx.json
+          if-no-files-found: error
       - name: Publish verified image
+        id: push
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -70,3 +82,52 @@ jobs:
           docker compose pull demo
           docker compose run --rm demo
           printf 'Published `%s`\n' "$pinned" >> "$GITHUB_STEP_SUMMARY"
+          echo "image=${OPEN_EDGE_IMAGE%@*}" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  attest:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+      attestations: write
+      id-token: write
+    env:
+      IMAGE: ${{ needs.publish.outputs.image }}
+      DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: image-sbom
+      - name: Attest build provenance
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          create-storage-record: false
+      - name: Attest SPDX inventory
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ env.DIGEST }}
+          sbom-path: image.spdx.json
+          create-storage-record: false
+      - name: Verify the released subject and its inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          subject="oci://$IMAGE@$DIGEST"
+          policy=(--repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-image.yml" --source-digest "$GITHUB_SHA")
+          gh attestation verify "$subject" "${policy[@]}"
+          gh attestation verify "$subject" "${policy[@]}" --predicate-type https://spdx.dev/Document --format json > verified.json
+          jq -e '.[0].verificationResult.statement.predicate.packages | length > 0' verified.json
+          printf 'different artifact' > mismatch.bin
+          if gh attestation verify mismatch.bin "${policy[@]}" --bundle "$PROVENANCE"; then
+            echo "Unexpected verification of a different digest" >&2
+            exit 1
+          fi
