@@ -14,11 +14,8 @@ erDiagram
     runs ||--o{ findings : run_id
     runs ||--o{ events : run_id
     runs ||--o{ outbox : run_id
-    runs ||--o{ annotations : run_id
     runs ||--o| evaluation_inputs : run_id
     hosts ||..o{ observations : "root, host"
-    observations ||..o{ annotations : observation_id
-    summaries |o..o{ annotations : input_fingerprint
 ```
 
 ## 列と制約
@@ -35,8 +32,6 @@ erDiagram
 | findings | key, state, first_seen, last_seen, run_id | key | 所見の現在状態と更新元の実行。初回時刻を保持して更新する |
 | events | id, run_id, key, kind, previous_state, state | id | 所見に発生した状態遷移 |
 | outbox | key, run_id, kind, payload, delivered (INTEGER) | key | 通知1件。日次通知は対象日ごとに更新し、違反通知はイベント ID ごとに保持する |
-| summaries | key, model, data | key | 入力指紋をキーとするモデル出力のキャッシュ |
-| annotations | run_id, observation_id (INTEGER), status, data | (run_id, observation_id) | 実行内の AI 補足説明。ホストの代表観測 ID に関連付ける |
 | evaluation_inputs | run_id, data | run_id | オフライン再判定用に固定した実行時の入力一式 |
 
 `finalized`、`report_ready`、`delivered` は既定値 0。順に「比較履歴に使える確定判定あり」「レポート作成済み」「通知配送済み」を 1 で表す。明示的な索引は `runs_day(day, started)` と `observations_target(root, host, kind, target, observed_at)`。
@@ -58,14 +53,12 @@ JSON は TEXT 列に保存する。キーの意味は保存先で異なる。
 
 | 列 | 主な内容 |
 |---|---|
-| runs.config | 実行時の設定。起点、ポート、ツール設定、上限、AI 設定 |
+| runs.config | 実行時の設定。起点、ポート、ツール設定、上限 |
 | sources.data | 工程名と成否。ツール工程では入力・引数・版・ハッシュ・終了コード、省略した工程では理由・件数など |
 | observations.data | 観測全体。共通項目は id, root, host, kind, target, result, observed_at, source, evidence |
 | evaluations.data | rule, root, host, target, verdict, detail, evidence（観測 ID の配列）, data（ルール固有値）, state, baseline |
 | evaluations.key / findings.key / events.key | 同じ対象の判定を履歴間で結ぶ JSON 配列 `[rule, root, host, target]` |
 | outbox.payload | 日次は day, status, missing_sources, missing_targets。違反は event, finding |
-| summaries.data | AI の分類、説明、根拠、管理者への確認提案、観測参照 |
-| annotations.data | モデル、入力指紋、プロンプト版、入力の文脈、観測 ID への対応、出力。旧ページ要約は保存当時の形式 |
 | evaluation_inputs.data | rule_version, day, observations, previous。過去状態も保存するので後日の実行を追加しても比較条件を復元できる |
 
 観測の `evidence` は種類ごとに変わる。列挙では取得元の配列、DNS では問い合わせ別の応答コードと値、TCP では IP ごとの接続結果、Web ではステータス・タイトル・本文抜粋などを持つ。欠測時は理由など取得できた項目だけを読む。判定側の `evidence` に入る整数は `observations.id` を指す。
@@ -111,6 +104,8 @@ ORDER BY host;
 | www.example.test | 2026-01-01T00:00:00+00:00 | `["anubis","crtsh"]` |
 
 初回からの累積一覧には `SELECT host FROM hosts WHERE root = :root ORDER BY host` を使う。名前解決やポート到達を確認するときは、同じ実行・起点・ホストの DNS、TCP 観測を参照する。
+
+旧DBの `annotations` と `summaries` は履歴として保持されます。現在のCLIはこれらを参照・更新しません。
 
 ## 版と移行
 

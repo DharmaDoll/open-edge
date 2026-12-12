@@ -117,7 +117,7 @@ sh scripts/run_batch.sh config/local.toml data/live
 | `PORT-001` | 設定したTCPポートへの到達。欠測は閉鎖と区別する |
 | `WEB-001` | トップページの初観測と、タイトル・表示本文の抜粋に基づく変更 |
 
-日次の判定対象は `config/local.toml` の `[rules]` で指定します。省略時は全ルールを適用します。たとえば `enabled = ["DNS-001", "WEB-001"]` なら、DNSとWebの判定を記録します。任意のローカルOllamaを有効にすると、固定ルールの判定に管理者向けの説明を添えられます。
+日次の判定対象は `config/local.toml` の `[rules]` で指定します。省略時は全ルールを適用します。たとえば `enabled = ["DNS-001", "WEB-001"]` なら、DNSとWebの判定を記録します。
 
 観測は自社管理下の対象に限ります。パスワード試行と脆弱性の悪用は恒久的に禁止しています。[観測範囲と運用要件](docs/requirements.md)
 

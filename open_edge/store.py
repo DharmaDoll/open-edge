@@ -36,11 +36,6 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS outbox (
  key TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), kind TEXT NOT NULL,
  payload TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS summaries (
- key TEXT PRIMARY KEY, model TEXT NOT NULL, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS annotations (
- run_id TEXT NOT NULL REFERENCES runs(id), observation_id INTEGER NOT NULL,
- status TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(run_id,observation_id));
 CREATE TABLE IF NOT EXISTS evaluation_inputs (
  run_id TEXT PRIMARY KEY REFERENCES runs(id), data TEXT NOT NULL);
 PRAGMA user_version=2;

@@ -36,6 +36,8 @@ Docker環境では、この節で初回設定から定期実行まで進めら�
    cp -n config/docker.example.toml config/local.toml
    ```
 
+   ドメインの追加、ルールの選択、観測前の設定確認は「[config/local.toml の書き方](#local-config)」を参照してください。
+
 4. `observe` は自社向け設定を使って1回観測するサービスです。初回の結果を確認し、次回以降も同じ場所から起動します。
 
    ```sh
@@ -110,13 +112,56 @@ XDG_CONFIG_HOME="$PWD/data/pdtm/xdg" pdtm -config "$PWD/data/pdtm/config.yaml" -
 
 レポートの表示を確認するには、READMEの「[サンプルデータでレポートを試す](../README.md#サンプルデータでレポートを試す)」を参照してください。デモの出力先は `data/demo/`、自社ドメインの観測結果の保存先は `data/live/` です。
 
-## 2. 自社ドメインと観測条件を設定する
+<a id="local-config"></a>
 
-初回に設定例をコピーし、`config/local.toml` を編集します。既存ファイルがある場合はその内容を確認し、上書きしないでください。
+## 2. config/local.toml の書き方
+
+`config/local.toml` は、**どの自社ドメインを、どのポートで観測し、どのルールで判定するか**を決めるファイルです。リポジトリ直下で、使う環境に合わせて次のどちらかを一度実行します。`-n` は既存の設定を上書きしません。以後はコピー先を編集します。
+
+| 実行環境 | 初回のコピー | ツールの場所 |
+|---|---|---|
+| Docker Compose（OrbStackを含む） | `cp -n config/docker.example.toml config/local.toml` | イメージに同梱。`[tools]` の `lock = "/app/config/tools.lock.json"` を使う |
+| ホストのPython＋uv | `cp -n config/example.toml config/local.toml` | PATHにあるツールを使うか、下のPython用の例で実際の絶対パスを指定する |
+
+### Dockerで最初の1回を実行する設定例
+
+次はファイル1個分の例です。**最初の1回は `domains` を自社の起点に置き換えるだけ**で、Web向けの80・443番を観測できます。
+
+```toml
+domains = ["example.co.jp", "example.net"]
+tcp_ports = [80, 443]
+web_ports = [80, 443]
+
+[tools]
+lock = "/app/config/tools.lock.json"
+```
+
+- **ドメインを追加する**ときは、先頭の `domains` 配列に名前を追加します。URL・パス・ワイルドカードは付けません。起点の配下は列挙対象になるので、既知のホストをすべて並べる必要はありません。
+- **22番へのTCP到達も調べる**ときは `tcp_ports = [22, 80, 443]` にします。`web_ports` は上のままです。
+- **有効ルールを絞る**ときは、ファイル末尾に下の2行を追加します。この例では残存DNSとサービス設定不在の候補を判定します。`[rules]` を省略すると全ルール、`enabled = []` なら観測のみです。日次の通信範囲はポート設定で調整します。
+
+```toml
+[rules]
+enabled = ["DNS-001", "TAKEOVER-001"]
+```
+
+**TOMLの配置に注意してください。** `domains`、`tcp_ports`、`web_ports`、`report_timezone` は最初のセクション見出しより前に書きます。`[tools]` の後に書いた行は、次の見出しまでツール設定として読まれます。既に `[rules]` や `[limits]` がある場合は、その中の値を編集します。
+
+### 編集結果を観測前に確認する
+
+使う環境に対応するコマンドを1つ実行します。open-edgeの設定読み込み処理を使って対象ドメイン・ポート・有効ルールを表示します。DNS問い合わせやポート接続は行いません。
 
 ```sh
-cp -n config/example.toml config/local.toml
+# Docker Compose（運用するイメージを取得した後）
+docker compose run --rm --entrypoint python observe -c 'from open_edge.model import Config; c = Config.load("/app/config/local.toml"); print("domains:", c.domains, "tcp:", c.tcp_ports, "web:", c.web_ports, "rules:", c.rules.get("enabled", "all"))'
+
+# ホストのPython＋uv
+uv run --no-sync python -c 'from open_edge.model import Config; c = Config.load("config/local.toml"); print("domains:", c.domains, "tcp:", c.tcp_ports, "web:", c.web_ports, "rules:", c.rules.get("enabled", "all"))'
 ```
+
+表示例は `domains: ['example.co.jp', 'example.net'] tcp: [80, 443] web: [80, 443] rules: ['DNS-001', 'TAKEOVER-001']` です。想定と違ったら、編集したファイルとセクションの位置を確認します。WebポートがTCPポートに含まれていない場合やルールIDの誤記は読み込みエラーになります。バイナリとlockの照合は実行時に行います。
+
+### Pythonでツールの場所や観測上限も指定する例
 
 設定全体の例です。`your-company.example` は置換用なので、実際の自社ドメイン名に変更します。`https://` や URL パスは含めません。
 
@@ -125,7 +170,6 @@ domains = ["your-company.example"]
 tcp_ports = [22, 80, 443]
 web_ports = [80, 443]
 report_timezone = "Asia/Tokyo"
-llm_summary = false
 
 [tools]
 subfinder = "/srv/open-edge/data/pdtm/bin/subfinder"
@@ -158,7 +202,6 @@ ip_interval_ms = 100
 | `rate` | **1秒あたり**の処理開始・要求の上限。例：5なら毎秒5件を指定。各ツールと内部スケジューラに適用され、バッチ全体の実通信数を厳密に毎秒5件とするものではない |
 | `concurrency` | TCP・Webの内部スケジューラが同時に進める作業数の上限。例：2なら条件を満たすIP別作業を最大2つ並行実行。対象の条件により直列になる（下記参照） |
 | `ip_interval_ms` | 同じIPで前の作業が終わってから次を始めるまでの最低間隔（ミリ秒）。例：100なら最低0.1秒空ける |
-| `llm_summary` | 任意の AI 補足説明。初回は無効で構わない |
 
 ### 件数・速度・並列数の考え方
 
@@ -473,28 +516,13 @@ report はネットワークや LLM を呼ばず、HTML を再生成して未配
 
 現行 CLI に途中工程だけの再開や自動リトライはありません。DB の復元が必要ならスキーマ資料を確認し、変更前に整合したバックアップを取得します。空 DB での初期化は復旧の代用になりません。
 
-## 8. Agent と AI 補足説明を使い分ける
-
-### 対話する開発・運用 Agent
+## 8. 対話する開発・運用 Agent の使い方
 
 Agent には設定確認、S1〜S6 の調査、結果の説明、改善作業を依頼できます。「この PJ の保存済みデータだけ」「読み取り専用」「外部アクセスなし」と指定すると、現在の公開情報を取り直す依頼との違いが明確になります。
 
 設定確認の例は「config/local.toml で対象ドメイン、観測ポート、有効なルール ID を確認して」。再判定の例は「実行 ID ○○ で初検出されたホストについて、保存済み証拠だけで DNS-001 を再判定して」です。
 
 Agent が DB を扱う前にはスキーマ資料を読みます。新しい観測・設定変更・DB 変更を依頼するときは対象と目的を指定してください。パスワード試行と脆弱性の悪用は行いません。共有するログ・設定からはユーザー名・個人の絶対パス・認証情報を除いてください。
-
-### CLI による任意の AI 補足説明
-
-こちらは CLI がローカル Ollama を呼ぶ機能で、対話する Agent とは別です。モデルを用意して Ollama を起動し、config/local.toml の既存の `llm_summary` を `true` に変更して次を追記します。
-
-```toml
-[summary]
-model = "your-local-model"
-endpoint = "http://127.0.0.1:11434/api/chat"
-max_calls_per_run = 5
-```
-
-モデル名を実際のものへ置き換えます。観測・固定判定・差分・欠測への説明が実行別 HTML の「AI の補足説明」に表示されます。LLM は違反確定、探索先変更、シェル実行、通知判断を行いません。停止・予算超過でも固定判定は続きます。利用しない場合は false のままで基本機能を使えます。
 
 ## 関連資料
 

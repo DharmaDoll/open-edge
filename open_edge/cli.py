@@ -84,9 +84,6 @@ def execute(config, output, day, fixture=None, collector=None, new_from=None):
                 if failed_sources and not had_observations:
                     status = 'failed'
                 store.finalize(run_id, evaluations, status)
-                if config.llm_summary:
-                    from .summary import annotate
-                    annotate(store, run_id, observations, evaluations, config, previous=previous, sources=sources)
                 publish(store, output, day)
                 if any(s.get('code') == 'candidate_limit' for s in sources):
                     return 4, run_id

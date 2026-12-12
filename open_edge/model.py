@@ -91,17 +91,18 @@ class Config:
     tcp_ports: list[int] = field(default_factory=list)
     web_ports: list[int] = field(default_factory=list)
     report_timezone: str = 'Asia/Tokyo'
-    llm_summary: bool = False
     rules: dict = field(default_factory=dict, kw_only=True)
     takeover_profiles: list = field(default_factory=list, kw_only=True)
     tools: dict = field(default_factory=dict)
     limits: dict = field(default_factory=lambda: {'timeout': 10, 'rate': 10, 'concurrency': 10, 'process_timeout': 600, 'ip_interval_ms': 100})
-    summary: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls, path):
         with open(path, 'rb') as stream:
             data = tomllib.load(stream)
+        # Accept pre-removal configuration files without enabling model calls.
+        data.pop('llm_summary', None)
+        data.pop('summary', None)
         config = cls(**data)
         if not isinstance(config.takeover_profiles, list):
             raise ValueError('takeover_profiles: expected array of tables')
@@ -133,19 +134,14 @@ class Config:
         if not set(config.web_ports) <= SCHEMES.keys():
             raise ValueError('web_ports: unsupported scheme')
         ZoneInfo(config.report_timezone)
-        if any(not isinstance(value, dict) for value in (config.tools, config.limits, config.summary)):
-            raise ValueError('tools, limits, summary: TOML tables required')
+        if any(not isinstance(value, dict) for value in (config.tools, config.limits)):
+            raise ValueError('tools, limits: TOML tables required')
         defaults = cls([]).limits
         config.limits = defaults | config.limits
         if any(type(value) is not int or value <= 0 for value in config.limits.values()):
             raise ValueError('limits: positive integers required')
         if config.limits.get('max_hosts', len(config.domains)) < len(config.domains):
             raise ValueError('limits.max_hosts: must accommodate every root domain')
-        if type(config.llm_summary) is not bool:
-            raise ValueError('llm_summary: boolean required')
-        budget = config.summary.get('max_calls_per_run', 5)
-        if type(budget) is not int or budget < 0:
-            raise ValueError('summary.max_calls_per_run: nonnegative integer required')
         return config
 
     def snapshot(self):
