@@ -80,6 +80,13 @@ class ViewerTest(unittest.TestCase):
         navigation = browser.find_element(By.CSS_SELECTOR, '.rule-nav')
         self.assertIn('DNS-001', navigation.text)
         self.assertLess(navigation.location['y'], browser.find_element(By.TAG_NAME, 'h2').location['y'])
+        rule_headings = browser.find_elements(By.CSS_SELECTOR, 'h3[id^="rule-"]')
+        self.assertTrue(rule_headings)
+        for heading in rule_headings:
+            self.assertEqual(heading.find_element(By.CSS_SELECTOR, 'a.back-to-top').get_attribute('href'),
+                             (output / f'reports/runs/{run}.html').as_uri() + '#page-top')
+        rule_headings[0].find_element(By.CSS_SELECTOR, 'a.back-to-top').click()
+        self.assertTrue(browser.current_url.endswith('#page-top'))
         section = browser.find_element(By.CSS_SELECTOR, '[data-filter]')
         self.assertEqual(len(section.find_elements(By.TAG_NAME, 'th')), 3)
         self.assertNotIn(old.host, section.text)

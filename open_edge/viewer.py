@@ -79,7 +79,8 @@ def rule_tables(store, run, config, evaluations, link):
                 cells.append(escape(', '.join(public_ips) if public_ips else '記録なし' if public_ips == [] else '欠測'))
             cells.append(' '.join(link(i) for i in dict.fromkeys(evidence)))
             rows.append(cells)
-        parts.append(f'<h3 id="rule-{escape(rule)}">{escape(rule)}</h3>')
+        parts.append(f'<h3 id="rule-{escape(rule)}">{escape(rule)}'
+                     ' <a class="back-to-top" href="#page-top">↑ ページのトップに戻る</a></h3>')
         if rule == 'DNS-001':
             parts.append('<p class="rule-note">DNS観測には dnsx を使用します。'
                          'A・AAAA・CNAME応答とCNAME参照先を判定します。</p>')

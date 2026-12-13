@@ -18,6 +18,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 1.4rem 2rem 5rem; }
 main > p:first-child { color: #526270; }
 h2 { margin: 2.8rem 0 1rem; font-size: 1.4rem; letter-spacing: -.015em; }
 h3 { margin: 2.2rem 0 .6rem; font-size: 1.1rem; scroll-margin-top: 1rem; }
+.back-to-top { float: right; font-size: .82rem; font-weight: 600; }
 a { color: #126b59; text-underline-offset: .2em; }
 a:hover { color: #064c3e; }
 nav { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; margin: 1rem 0; }

@@ -42,7 +42,7 @@ def page(title, body, script=None):
             '<meta name="viewport" content="width=device-width">'
             '<meta http-equiv="Content-Security-Policy" content="' + policy + '">'
             '<title>' + escape(title) + '</title><style>' + css + '</style></head><body>'
-            '<header><div class="brand">open-edge <span>外部公開資産の観測</span></div>'
+            '<header id="page-top"><div class="brand">open-edge <span>外部公開資産の観測</span></div>'
             '<h1>' + escape(title) + '</h1></header><main>' + body + '</main></body></html>')
 
 
