@@ -93,7 +93,7 @@ uv run python -m open_edge run --config fixtures/config.toml --fixture fixtures/
 uv run python -m open_edge run --config fixtures/config.toml --fixture fixtures/day2-first.json --date 2026-01-02 --output data/demo
 ```
 
-ブラウザで `data/demo/reports/index.html` を開き、1月2日の実行を選ぶと、初回のベースラインに続く判定と証拠を確認できます。管理者向けの通知は `data/demo/inbox/`、元の履歴は `data/demo/history.sqlite3` にあります。
+ブラウザで `data/demo/reports/index.html` を開き、ドメイン一覧から `example.test` を選びます。1月2日の実行を開くと、初回のベースラインに続く判定と証拠を確認できます。管理者向けの通知は `data/demo/inbox/`、元の履歴は `data/demo/history.sqlite3` にあります。
 
 ## 自社ドメインで運用する
 

@@ -8,6 +8,7 @@ import sqlite3
 from zoneinfo import ZoneInfo
 from .model import Config, load_fixture
 from .report import publish
+from .progress import monitor, progress
 from .rules import evaluate
 from .store import Store, execution_lock
 from .replay import first_discoveries, reassess
@@ -47,6 +48,7 @@ def execute(config, output, day, fixture=None, collector=None, new_from=None):
                 if not targets:
                     raise ValueError('指定実行に設定範囲内の新規ホストがありません')
             run_id = store.start(day, config)
+            progress(f'RUN開始 {run_id}')
             try:
                 if prepared is not None:
                     stages = [prepared]
@@ -64,8 +66,10 @@ def execute(config, output, day, fixture=None, collector=None, new_from=None):
                     had_observations |= bool(batch)
                     batch, records = compact_tcp(batch, records)
                     store.collect(run_id, batch, records)
+                    progress(f'保存完了 観測 {len(batch)} 件 / 工程記録 {len(records)} 件')
                     observations.extend(batch)
                     sources.extend(records)
+                progress('ルール判定中')
                 detected_ports = {(o.root, o.host, o.target) for o in observations if o.kind == 'tcp'}
                 # Without individual negative evidence, a prior port cannot be reassessed.
                 previous = {
@@ -84,7 +88,9 @@ def execute(config, output, day, fixture=None, collector=None, new_from=None):
                 if failed_sources and not had_observations:
                     status = 'failed'
                 store.finalize(run_id, evaluations, status)
+                progress(f'レポート生成中 判定 {len(evaluations)} 件')
                 publish(store, output, day)
+                progress(f'RUN終了 {run_id} {status}')
                 if any(s.get('code') == 'candidate_limit' for s in sources):
                     return 4, run_id
                 return {'success': 0, 'partial': 1, 'failed': 2}[status], run_id
@@ -153,7 +159,8 @@ def main(argv=None):
             config.rules = {'enabled': validate_rules(args.rule)}
         if args.new_from and args.fixture:
             raise ValueError('--new-from and --fixture cannot be combined')
-        code, run_id = execute(config, args.output, day.isoformat(), args.fixture, new_from=args.new_from)
+        with monitor():
+            code, run_id = execute(config, args.output, day.isoformat(), args.fixture, new_from=args.new_from)
         print(json.dumps({'run_id': run_id, 'status_code': code, 'report': str(args.output.resolve() / 'reports/runs' / (run_id + '.html'))}))
         return code
     except BlockingIOError:

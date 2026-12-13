@@ -12,8 +12,9 @@ import time
 from threading import Lock
 from .adapters.scheduling import Schedule
 from .adapters import Adapters
+from .progress import progress
 from .adapters.naabu import tcp_check
-from .adapters.httpx import web_observation
+from .adapters.httpx import web_observation as web_observation  # Keep existing import path.
 
 TOOLS = ('subfinder', 'dnsx', 'naabu', 'httpx')
 MARKERS = {'subfinder': '-collect-sources', 'dnsx': '-exclude-type', 'naabu': '-scan-type', 'httpx': '-no-fallback-scheme'}
@@ -147,6 +148,7 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
             yield [], [{'name': 'tools', 'status': 'failed', 'reason': type(error).__name__ + ': tools lock unavailable'}]
             return
         if targets is None:
+            progress('サブドメイン列挙中')
             observations = adapters.discover(runner, config.domains, known_hosts)
         else:
             from .model import Observation, utc_now
@@ -158,8 +160,10 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
         hosts = {(o.root, o.host) for o in observations}
         threshold = config.limits.get('discovery_stop_threshold', 1000)
         candidate_count = len({host for _, host in hosts})
+        progress(f'候補 {candidate_count} ホスト / 停止基準 {threshold} 件超')
         discovery_failed = any(r['status'] in ('failed', 'partial') for r in runner.records)
         if discovery_failed or candidate_count > threshold:
+            progress('後続工程停止 ' + ('列挙不完全' if discovery_failed else '候補数超過'))
             for observation in observations:
                 observation.evidence['selected'] = False
             runner.records.append({
@@ -179,6 +183,7 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
             if omitted:
                 runner.records.append({'name': 'scope', 'status': 'partial', 'reason': 'configured max_hosts exceeded',
                                        'selected': len(hosts), 'omitted': len(omitted)})
+        progress(f'DNS観測中 対象 {len(hosts)} 組（起点・ホスト）')
         dns, addresses = adapters.resolve(runner, hosts)
         for observation in observations:
             observation.evidence['selected'] = (observation.root, observation.host) in hosts
@@ -194,12 +199,15 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
 
         runner.schedule = Schedule(config)
         runner.schedule.configure(addresses, config.domains)
+        progress(f'TCP観測中 設定ポート数 {len(config.tcp_ports)}')
         tcp = adapters.scan(runner, addresses, connector)
+        progress(f'TCP終了 {len(tcp)} 件 / 欠測 {sum(o.result == "missing" for o in tcp)} 件')
         for observation in tcp:
             observation.validate(config)
         before_web = len(runner.records)
         yield tcp, runner.records[boundary:before_web]
         if 'enabled' not in config.rules or 'TLS-001' in enabled:
+            progress('TLS観測中')
             tls = adapters.tls(runner, tcp)
             for observation in tls:
                 observation.validate(config)
@@ -207,7 +215,9 @@ def collect_stages(config, known_hosts, runner_factory=ToolRunner, connector=tcp
                          'endpoints': len(tls)}]
         if targets is not None and 'enabled' in config.rules and not enabled.intersection({'WEB-001', 'EXPOSURE-001', 'TAKEOVER-001'}):
             return
+        progress('Web観測中')
         web = adapters.observe(runner, tcp)
+        progress(f'Web終了 {len(web)} 件 / 欠測 {sum(o.result == "missing" for o in web)} 件')
         for observation in web:
             observation.validate(config)
         web_records = sorted(runner.records[before_web:], key=lambda r: (r.get('inputs', []), r.get('args', [])))

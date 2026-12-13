@@ -15,6 +15,9 @@ class CliTests(unittest.TestCase):
             result = subprocess.run([sys.executable,'-m','open_edge','run','--config','fixtures/config.toml','--fixture','fixtures/day1.json','--date','2026-01-01','--output',temporary],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
             data=json.loads(result.stdout)
+            self.assertIn('RUN開始 ' + data['run_id'], result.stderr)
+            self.assertIn('保存完了', result.stderr)
+            self.assertIn('RUN終了 ' + data['run_id'] + ' success', result.stderr)
             self.assertTrue(Path(data['report']).is_file())
             result = subprocess.run([sys.executable,'-m','open_edge','report','--output',temporary,'--through','2026-01-03'],capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
@@ -40,7 +43,6 @@ class CliTests(unittest.TestCase):
             self.assertEqual(runner.records[0]['status'],'failed')
 
     def test_collector_through_real_subprocess_boundary(self):
-        from open_edge.collectors import collect
         from open_edge.cli import execute
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

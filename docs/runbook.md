@@ -97,6 +97,7 @@ exit
 
 定期実行の拡張計画と進捗は [バッチ実装計画](batch-plan.md) を参照してください。
 バッチ入口として `sh scripts/run_batch.sh config/local.toml data/live` を利用できます。
+起動時に表示される `Log:` のパスを別端末で `tail -f ログのパス` に渡すと、RUN ID、経過秒数、工程、候補数、保存件数、終了状態を追えます。30秒ごとに直近の進捗を再表示します。CLI直接実行では進捗は標準エラー、最終結果のJSONは標準出力に出ます。
 ログは `data/live/logs/batch-*.log`。cronではuvの絶対パスを `OPEN_EDGE_UV` で指定します。
 例（JST、日次）: `17 9 * * * OPEN_EDGE_UV=/usr/local/bin/uv /bin/sh /srv/open-edge/scripts/run_batch.sh`
 12時間ごとなら時欄を `9,21` にします。旧run直接起動との重複登録は避けてください。
@@ -335,7 +336,8 @@ uv run --no-sync python -m open_edge run --config config/local.toml --output dat
 |---|---|
 | 実行中のエラー・終了結果 | 手動なら起動した端末、cron なら `data/cron.log` |
 | プロセスが動いているか | `pgrep -af 'python.*-m open_edge run'`。出力先も照合する |
-| 日別の一覧 | `data/live/reports/index.html` をブラウザで開く |
+| ドメイン別の一覧 | `data/live/reports/index.html` をブラウザで開く |
+| 日別の一覧 | `data/live/reports/days/index.html` |
 | ある日の各実行 | `data/live/reports/days/YYYY-MM-DD.html` |
 | 観測・判定と証拠 | `data/live/reports/runs/<実行ID>.html` |
 | 管理者の受信箱 | `data/live/inbox/`。日次通知は `daily-YYYY-MM-DD.html` |
