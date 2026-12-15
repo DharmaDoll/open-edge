@@ -6,6 +6,18 @@ from html import escape
 from .rules import RULE_CONTRACTS, VERSION
 
 
+RULE_GUIDE = {
+    'DNS-001': ('残存CNAME', 'dnsxでDNSを観測し、CNAMEの参照先がNXDOMAINなら残存候補として表示します。DNS応答が欠測した場合は判定不能です。'),
+    'EXPOSURE-001': ('新規公開', '新たに見つかったホスト、到達できたTCPポート、取得できたWebページを確認候補として表示します。継続観測は情報として記録します。'),
+    'PORT-001': ('ポート到達性', '設定したTCPポートの接続成功・接続拒否・欠測を記録します。22番への到達だけではSSHの認証方式を判定しません。'),
+    'PORT-POLICY-001': ('ポート方針', '設定されたホスト・ドメインの許可ポートと、接続できたTCPポートを比較します。許可外のポートへの接続成功を違反として表示します。'),
+    'TAKEOVER-001': ('サービス設定不在候補', '外部CNAMEとHTTP応答を照合します。既知サービスの設定不在を示す応答やHTTP 404を確認候補として表示します。404単独では確定しません。'),
+    'TLS-001': ('TLS証明書', 'HTTPSの証明書について信頼性・ホスト名・有効期限を確認します。期限まで30日以内は確認候補、検証失敗は違反として表示します。'),
+    'WEB-001': ('Webの変化', 'トップページのタイトルと本文抜粋を前回の観測と比較します。Webタイトルは今回取得した値を表示し、取得できなかった場合は欠測と表示します。'),
+    'TEST-001': ('合成テスト', 'テスト用の合成観測による判定結果です。'),
+}
+
+
 def table(columns, rows, choices, empty):
     """Cells contain escaped text or evidence links built by the report."""
     headers = []
@@ -50,7 +62,8 @@ def rule_ids(run, config, evaluations):
 
 
 def rule_navigation(run, config, evaluations):
-    links = ''.join(f'<a href="#rule-{escape(rule)}">{escape(rule)}</a>'
+    links = ''.join(f'<a href="#rule-{escape(rule)}">{escape(rule)}'
+                    f' <small>{escape(RULE_GUIDE.get(rule, ("説明未登録",))[0])}</small></a>'
                     for rule in rule_ids(run, config, evaluations))
     return '<nav class="rule-nav" aria-label="ルール別の判定">' + links + '</nav>'
 
@@ -59,9 +72,14 @@ def rule_tables(store, run, config, evaluations, link):
     groups = defaultdict(list)
     for item in evaluations:
         groups[item['rule']].append(item)
-    parts = ['<h2>ルール別の判定</h2>']
+    parts = ['<h2>ルール別の判定</h2>',
+             '<p class="rule-note">判定の目安：violation は設定違反、review は確認候補、'
+             'pass は今回の証拠で問題なし、info は観測情報、unknown は今回の証拠不足です。'
+             'unknown を安全な状態とは扱いません。欠測した工程はページ末尾の工程結果で確認できます。</p>']
     dns = {row['id']: json.loads(row['data']) for row in store.db.execute(
         "SELECT id,data FROM observations WHERE run_id=? AND kind='dns'", (run['id'],))}
+    web = {row['id']: json.loads(row['data']) for row in store.db.execute(
+        "SELECT id,data FROM observations WHERE run_id=? AND kind='web'", (run['id'],))}
     for rule in rule_ids(run, config, evaluations):
         rows = []
         for item in groups[rule]:
@@ -77,16 +95,21 @@ def rule_tables(store, run, config, evaluations, link):
                     cells.append(escape(', '.join(values) if values else '記録なし' if rcode == 'NOERROR' else '欠測'))
                 public_ips = record.get('public_ips')
                 cells.append(escape(', '.join(public_ips) if public_ips else '記録なし' if public_ips == [] else '欠測'))
+            if rule == 'WEB-001':
+                observation = next((web[i] for i in item['evidence'] if i in web), None)
+                title = observation.get('evidence', {}).get('title') if observation and observation['result'] == 'ok' else None
+                cells.append(escape(title if title else 'タイトルなし' if observation and observation['result'] == 'ok' else '欠測'))
             cells.append(' '.join(link(i) for i in dict.fromkeys(evidence)))
             rows.append(cells)
-        parts.append(f'<h3 id="rule-{escape(rule)}">{escape(rule)}'
+        title, description = RULE_GUIDE.get(rule, ('説明未登録', 'このルールの説明は登録されていません。'))
+        parts.append(f'<h3 id="rule-{escape(rule)}">{escape(rule)} · {escape(title)}'
                      ' <a class="back-to-top" href="#page-top">↑ ページのトップに戻る</a></h3>')
-        if rule == 'DNS-001':
-            parts.append('<p class="rule-note">DNS観測には dnsx を使用します。'
-                         'A・AAAA・CNAME応答とCNAME参照先を判定します。</p>')
+        parts.append(f'<p class="rule-note">{escape(description)}</p>')
         columns = ['ホスト名', '対象', '判定', '理由']
         if rule == 'DNS-001':
             columns.extend(('A', 'AAAA', 'CNAME', '公開IP'))
+        if rule == 'WEB-001':
+            columns.append('Webタイトル')
         columns.append('証拠番号')
         parts.append(table(columns, rows,
                            {2: sorted({item['verdict'] for item in groups[rule]})}, '判定記録なし'))

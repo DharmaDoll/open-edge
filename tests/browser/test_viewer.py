@@ -28,7 +28,7 @@ class ViewerTest(unittest.TestCase):
         db = Store(output / 'history.sqlite3')
         self.addCleanup(db.close)
         config = Config.load('fixtures/config.toml')
-        config.rules = {'enabled': ['WEB-001', 'TLS-001', 'DNS-001']}
+        config.rules = {'enabled': ['WEB-001', 'TLS-001', 'DNS-001', 'TAKEOVER-001']}
         day = '2026-01-01'
         prior = db.start(day, config)
         old = candidate('old.example.test')
@@ -79,6 +79,7 @@ class ViewerTest(unittest.TestCase):
         self.assertIn('partial', browser.find_element(By.TAG_NAME, 'body').text)
         navigation = browser.find_element(By.CSS_SELECTOR, '.rule-nav')
         self.assertIn('DNS-001', navigation.text)
+        self.assertIn('残存CNAME', navigation.text)
         self.assertLess(navigation.location['y'], browser.find_element(By.TAG_NAME, 'h2').location['y'])
         rule_headings = browser.find_elements(By.CSS_SELECTOR, 'h3[id^="rule-"]')
         self.assertTrue(rule_headings)
@@ -104,16 +105,24 @@ class ViewerTest(unittest.TestCase):
         self.assertIn('一致する行はありません', section.text)
         section.find_element(By.TAG_NAME, 'button').click()
         self.assertEqual(count.text, '2 / 2')
-        self.assertIn('判定記録なし', browser.find_element(By.CSS_SELECTOR, '#rule-TLS-001 + section').text)
+        self.assertIn('判定記録なし', browser.find_element(By.CSS_SELECTOR, '#rule-TLS-001 + .rule-note + section').text)
         self.assertIn('dnsx', browser.find_element(By.CSS_SELECTOR, '#rule-DNS-001 + .rule-note').text)
+        self.assertIn('NXDOMAIN', browser.find_element(By.CSS_SELECTOR, '#rule-DNS-001 + .rule-note').text)
+        self.assertIn('404単独では確定しません',
+                      browser.find_element(By.CSS_SELECTOR, '#rule-TAKEOVER-001 + .rule-note').text)
+        self.assertIn('30日以内',
+                      browser.find_element(By.CSS_SELECTOR, '#rule-TLS-001 + .rule-note').text)
         dns_section = browser.find_element(By.CSS_SELECTOR, '#rule-DNS-001 + .rule-note + section')
         self.assertNotIn('起点ドメイン', browser.find_element(By.TAG_NAME, 'body').text)
         self.assertIn('example.test', dns_section.find_element(By.TAG_NAME, 'tbody').text)
         self.assertIn('192.0.2.1', dns_section.find_element(By.TAG_NAME, 'tbody').text)
         self.assertIn('edge.example.test', dns_section.find_element(By.TAG_NAME, 'tbody').text)
         self.assertIn('記録なし', dns_section.find_element(By.TAG_NAME, 'tbody').text)
-        rule = browser.find_element(By.CSS_SELECTOR, '#rule-WEB-001 + section')
+        rule = browser.find_element(By.CSS_SELECTOR, '#rule-WEB-001 + .rule-note + section')
         self.assertIn('unknown', rule.text)
+        self.assertIn('Webタイトル', rule.text)
+        self.assertIn('欠測', rule.find_element(By.TAG_NAME, 'tbody').text)
+        self.assertIn('unknown を安全な状態とは扱いません', browser.find_element(By.TAG_NAME, 'body').text)
         rule.find_element(By.CSS_SELECTOR, '[aria-label="理由"]').send_keys('該当なし')
         self.assertEqual(rule.find_element(By.TAG_NAME, 'output').text, '0 / 1')
         self.assertEqual(count.text, '2 / 2')

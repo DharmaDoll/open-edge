@@ -83,6 +83,10 @@ class HistoryTests(unittest.TestCase):
         text = (self.output/'reports/runs'/f'{run}.html').read_text()
         self.assertNotIn('<img',text)
         self.assertIn('&lt;img',text)
+        self.assertIn('Webタイトル', text)
+        self.assertIn('<td>&lt;img onerror=alert(1)&gt;</td>', text)
+        self.assertNotIn('<h2>Web の変化</h2>', text)
+        self.assertNotIn('<h2>未観測範囲</h2>', text)
         self.assertEqual(code,0)
 
 
@@ -91,7 +95,6 @@ if __name__ == '__main__':
 
 class ErrorAndExtensionTests(unittest.TestCase):
     def test_invalid_config_and_observation(self):
-        from open_edge.model import load_fixture
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary)/'bad.toml'
             for field in ['tcp_ports = [65536]', 'tcp_ports = [true]', 'web_ports = [443]', 'tcp_ports = [1234]\nweb_ports = [1234]']:

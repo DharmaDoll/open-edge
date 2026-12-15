@@ -61,18 +61,15 @@ def render_run(store, output, run):
     body += rule_navigation(run, config, evaluations)
     body += '<p><a href="#stages">工程結果</a></p>' + discovery_table(store, run['id'])
     body += rule_tables(store, run, config, evaluations, lambda item: evidence_link(store, item))
-    sections = [('違反', lambda e: e.get('state') == 'active'), ('TLS証明書', lambda e: e['rule'] == 'TLS-001'), ('Web の変化', lambda e: e['rule'] == 'WEB-001'), ('ホスト別ポート', lambda e: e['rule'] == 'PORT-001'), ('公開・DNS の確認候補', lambda e: e['rule'] in ('DNS-001', 'EXPOSURE-001')), ('未観測範囲', lambda e: e['verdict'] == 'unknown')]
-    sections.insert(-1, ('サービス設定不在の確認候補', lambda e: e['rule'] == 'TAKEOVER-001' and e['verdict'] == 'review'))
-    for title, predicate in sections:
-        body += '<h2>' + title + '</h2><table><tr><th>ホスト・対象</th><th>判定</th><th>証拠</th></tr>'
-        for e in filter(predicate, evaluations):
+    active = [e for e in evaluations if e.get('state') == 'active']
+    if active:
+        body += '<h2>継続中の違反</h2><p class="rule-note">現在も違反として残る所見です。今回の判定が unknown の場合は解消したとは扱いません。</p>'
+        body += '<table><tr><th>ホスト・対象</th><th>判定</th><th>証拠</th></tr>'
+        for e in active:
             links = ' '.join(evidence_link(store, item) for item in e['evidence'])
             prior = e['data'].get('previous_evidence', [])
             links += ' '.join(evidence_link(store, item) for item in prior)
-            detail = e['detail']
-            if e['rule'] == 'DNS-001':
-                detail += ' / 成立日 ' + ', '.join(e['data'].get('dates', []))
-            body += '<tr><td>' + escape(e['host'] + ' ' + e['target']) + '</td><td>' + escape(detail) + '</td><td>' + links + '</td></tr>'
+            body += '<tr><td>' + escape(e['host'] + ' ' + e['target']) + '</td><td>' + escape(e['detail']) + '</td><td>' + links + '</td></tr>'
         body += '</table>'
     body += '<h2 id="stages">工程結果</h2>'
     for row in store.db.execute('SELECT data FROM sources WHERE run_id=?', (run['id'],)):

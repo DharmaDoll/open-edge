@@ -33,6 +33,7 @@ nav a, main > p > a, .rule-nav a {
 }
 .rule-nav { padding: .8rem; border-radius: .85rem; background: #e9f2ed; }
 .rule-nav a { background: #f9fcf9; font-size: .86rem; }
+.rule-nav small { color: #527164; font-size: .78rem; font-weight: 500; }
 .rule-note { margin: .4rem 0 1rem; color: #53677a; }
 main > ul, section, main > table, main > pre {
   border: 1px solid #dfe7e4;
